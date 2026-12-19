@@ -88,10 +88,13 @@ jobs:
         with:
           workspaces: apps -> ../target
 
-      - if: steps.pick.outputs.apps
-        uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           enable-cache: true
+
+      # every Home Assistant blueprint against its app's message schema, whichever apps changed
+      - name: Check the blueprints
+        run: scripts/check-blueprints
 
       - if: steps.pick.outputs.apps
         name: Build and test

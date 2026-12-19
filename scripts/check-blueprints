@@ -1,0 +1,140 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyyaml==6.0.2"]
+# ///
+"""Checks every Home Assistant blueprint an app ships (apps/<name>/blueprint.yaml) against the message schema next
+to it (apps/<name>/message.schema.json), so the app and the blueprint can't drift apart:
+
+- the YAML parses (with Home Assistant's !input tag), is an automation blueprint, and every !input names a declared
+  input;
+- every field of the message the blueprint reads (msg.get('x'), msg['x'], msg.x, trigger.json.x,
+  trigger.json['x']) is a property in the schema;
+- every `event` the schema lists has a branch (event == 'x'), and the blueprint knows the schema's newest `v`
+  (its variable known_version).
+
+The app's own tests check every message it builds against the same schema (src/message.rs). Run: make check.
+"""
+import json
+from pathlib import Path
+import re
+import sys
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Input(str):
+    pass
+
+
+class Loader(yaml.SafeLoader):
+    pass
+
+
+Loader.add_constructor("!input", lambda loader, node: Input(loader.construct_scalar(node)))
+
+READS = [
+    re.compile(r"""\bmsg\.get\(\s*['"]([A-Za-z_][\w-]*)['"]"""),
+    re.compile(r"""\bmsg\[\s*['"]([A-Za-z_][\w-]*)['"]\s*\]"""),
+    re.compile(r"""\bmsg\.(?!get\b|items\b|keys\b|values\b)([A-Za-z_]\w*)"""),
+    re.compile(r"""\btrigger\.json\.(?!get\b)([A-Za-z_]\w*)"""),
+    re.compile(r"""\btrigger\.json\.get\(\s*['"]([A-Za-z_][\w-]*)['"]"""),
+    re.compile(r"""\btrigger\.json\[\s*['"]([A-Za-z_][\w-]*)['"]\s*\]"""),
+]
+
+
+def walk(node):
+    """Every scalar in the document."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield k
+            yield from walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from walk(v)
+    else:
+        yield node
+
+
+def declared(inputs):
+    """Input names, through sections (an input with its own `input:` is a section)."""
+    names = set()
+    for name, spec in (inputs or {}).items():
+        if isinstance(spec, dict) and "input" in spec:
+            names |= declared(spec["input"])
+        else:
+            names.add(name)
+    return names
+
+
+def check(bp_path: Path, schema_path: Path) -> list[str]:
+    errors = []
+    say = lambda m: errors.append(f"{bp_path.relative_to(ROOT)}: {m}")
+    try:
+        doc = yaml.load(bp_path.read_text(), Loader=Loader)
+    except yaml.YAMLError as e:
+        return [f"{bp_path.relative_to(ROOT)}: not YAML: {e}"]
+    schema = json.loads(schema_path.read_text())
+    props = schema.get("properties", {})
+
+    meta = doc.get("blueprint") if isinstance(doc, dict) else None
+    if not isinstance(meta, dict):
+        return [f"{bp_path.relative_to(ROOT)}: no blueprint: section"]
+    if meta.get("domain") != "automation":
+        say("blueprint.domain is not automation")
+    for key in ("name", "source_url"):
+        if not meta.get(key):
+            say(f"blueprint.{key} is missing")
+    names = declared(meta.get("input"))
+    body = {k: v for k, v in doc.items() if k != "blueprint"}
+    for value in walk(body):
+        if isinstance(value, Input) and value not in names:
+            say(f"!input {value} is not declared")
+    for key in ("triggers", "actions"):
+        if not body.get(key):
+            say(f"{key} is missing")
+
+    text = "\n".join(str(v) for v in walk(body) if isinstance(v, str))
+    read = {m.group(1) for r in READS for m in r.finditer(text)}
+    for field in sorted(read - set(props)):
+        say(f"reads `{field}`, which {schema_path.name} does not have")
+    if not read:
+        say("reads no field of the message: the check found nothing to compare")
+
+    events = props.get("event", {}).get("enum", [])
+    handled = set(re.findall(r"""\bevent\s*==\s*['"](\w+)['"]""", text))
+    for e in events:
+        if e not in handled:
+            say(f"has no branch for event `{e}`")
+    for e in sorted(handled - set(events)):
+        say(f"has a branch for `{e}`, which {schema_path.name} does not list")
+
+    newest = props.get("v", {}).get("maximum")
+    known = body.get("variables", {}).get("known_version")
+    if newest is None:
+        say(f"{schema_path.name} gives no maximum for v")
+    elif known != newest:
+        say(f"known_version is {known!r}, the schema's newest v is {newest}: teach the blueprint the new version")
+    return errors
+
+
+def main(argv):
+    blueprints = [Path(a).resolve() for a in argv] or sorted(ROOT.glob("apps/*/blueprint.yaml"))
+    errors = []
+    for bp in blueprints:
+        schema = bp.parent / "message.schema.json"
+        if not schema.is_file():
+            errors.append(f"{bp.relative_to(ROOT)}: no message.schema.json next to it")
+            continue
+        errors += check(bp, schema)
+    for e in errors:
+        print(e, file=sys.stderr)
+    if not errors:
+        print(f"blueprints ok: {', '.join(str(b.relative_to(ROOT)) for b in blueprints) or 'none'}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

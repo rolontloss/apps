@@ -38,7 +38,7 @@ help:
 	@echo 'sdk                  fetch wp2-apps at the pinned commit into $(SDK) (every target below does it)'
 	@echo 'new NAME=x           a new app in apps/x, copied from apps/$(TEMPLATE)'
 	@echo 'build [APP=x]        target/x.wp2app (all apps without APP)'
-	@echo 'check                validate every store.toml/store.md'
+	@echo 'check                validate every store.toml/store.md and blueprint.yaml (scripts/check-blueprints)'
 	@echo 'test [APP=x]         host unit tests, and the shared crates in crates/'
 	@echo 'sim APP=x            run the app on this computer in the wp2-apps simulator, args in SIM_ARGS'
 	@echo 'fw                   stub firmware + App Loader from the pinned wp2-apps (needs CMF_WATCH_UTILS)'
@@ -96,6 +96,7 @@ build: sdk
 
 check:
 	scripts/store check
+	scripts/check-blueprints
 
 test: sdk
 	cd apps && cargo test --target $(HOST) $(if $(APP),-p $(APP))
