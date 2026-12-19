@@ -1,0 +1,303 @@
+blueprint:
+  name: Fall alert from the watch
+  description: >-
+    Receives the Fall alert watch app's request (FMC Companion posts it to this automation's webhook) and gets
+    help from the people at home: a critical notification with a map link on every phone you pick, and, if you
+    want, lights, a spoken message, a siren and the front door unlocked. "ok" sends the all-clear and stops the
+    siren; "test" answers with a test notification. This is a helper, not an emergency service: a person has to
+    call 911. Setup and limits: the app's README.md.
+  domain: automation
+  source_url: https://github.com/fmctools/apps/blob/main/apps/fall-alert/blueprint.yaml
+  author: rolontloss
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    webhook:
+      name: Webhook
+      icon: mdi:webhook
+      input:
+        webhook_id:
+          name: Webhook ID
+          description: >-
+            Long and random: it is the only secret, and anyone who knows it can trigger this automation. The
+            address for the app is https://<your Home Assistant>/api/webhook/<this ID>.
+          selector:
+            text:
+        local_only:
+          name: Only from the home network
+          description: >-
+            On (Home Assistant's default for a new webhook): a request from outside your network is ignored,
+            so a fall away from home sends nothing. Turn it off, and make Home Assistant reachable from the
+            internet (Home Assistant Cloud or your own address), for alerts from anywhere.
+          default: true
+          selector:
+            boolean:
+    people:
+      name: Who gets the alert
+      icon: mdi:cellphone-message
+      input:
+        phones:
+          name: Phones
+          description: >-
+            Phones with the Home Assistant app. On iPhone, allow Critical Alerts for the app once so the alert
+            sounds on silent and Do Not Disturb.
+          selector:
+            device:
+              multiple: true
+              filter:
+                integration: mobile_app
+        wearer:
+          name: Name in the messages
+          description: Who wears the watch, as the messages should say it.
+          default: The watch wearer
+          selector:
+            text:
+    house:
+      name: The house (optional)
+      icon: mdi:home-alert
+      collapsed: true
+      input:
+        lights:
+          name: Lights
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain: light
+        light_mode:
+          name: Lights do
+          default: "on"
+          selector:
+            select:
+              options:
+                - label: Turn on at full brightness
+                  value: "on"
+                - label: Flash, then stay on
+                  value: flash
+        tts_engine:
+          name: Text-to-speech engine
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: tts
+        speakers:
+          name: Speakers
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain: media_player
+        sirens:
+          name: Sirens
+          description: Turned on after a fall, off with the all-clear or after the time below.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain: siren
+        siren_minutes:
+          name: Siren minutes
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 30
+              unit_of_measurement: min
+        locks:
+          name: Doors to unlock
+          description: So help can get in. They stay unlocked until someone locks them.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain: lock
+
+# an "ok" while the fall's run is still speaking or waiting on the siren stops that run
+mode: restart
+
+triggers:
+  - trigger: webhook
+    webhook_id: !input webhook_id
+    allowed_methods:
+      - POST
+    local_only: !input local_only
+
+variables:
+  blueprint_version: "1.0.0"
+  # message versions this blueprint knows: 0 is the app's first build ({"event": ...} alone), 1 adds v, time,
+  # lat and lon (message.schema.json)
+  known_version: 1
+  phones: !input phones
+  lights: !input lights
+  locks: !input locks
+  wearer: !input wearer
+  light_mode: !input light_mode
+  tts_engine: !input tts_engine
+  speakers: !input speakers
+  sirens: !input sirens
+  siren_minutes: !input siren_minutes
+  msg: "{{ trigger.json if trigger.json is mapping else {} }}"
+  event: "{{ msg.get('event', '') | string }}"
+  version: "{{ msg.get('v', 0) | int(0) }}"
+  newer: "{{ version > known_version }}"
+  has_place: >-
+    {{ version >= 1 and msg.get('lat') is number and msg.get('lon') is number
+       and -90 <= msg.get('lat') <= 90 and -180 <= msg.get('lon') <= 180 }}
+  map_url: >-
+    {{ 'https://maps.apple.com/?q=' ~ msg.get('lat') ~ ',' ~ msg.get('lon') if has_place else '' }}
+  when: >-
+    {% set t = msg.get('time') %}
+    {{ t | timestamp_custom('%-I:%M %p') if version >= 1 and t is number and t > 0 else '' }}
+  targets: >-
+    {{ phones | map('device_attr', 'name') | reject('none') | map('slugify')
+       | map('regex_replace', '^', 'notify.mobile_app_') | list }}
+  # Home Assistant strips the spaces around a rendered variable: the messages add the space
+  update_note: "{{ '(Sent by a newer app: update this blueprint.)' if newer else '' }}"
+  # the map link opens on a tap: url on iPhone, clickAction on Android
+  link: "{{ {'url': map_url, 'clickAction': map_url} if has_place else {} }}"
+  fall_data: >-
+    {{ dict(link, tag='fall-alert', ttl=0, priority='high', channel='alarm_stream',
+            push={'interruption-level': 'critical', 'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}) }}
+  test_data: "{{ dict(link, tag='fall-alert-test') }}"
+
+actions:
+  - choose:
+      - alias: A fall nobody answered on the watch
+        conditions:
+          - condition: template
+            value_template: "{{ event == 'fall' }}"
+        sequence:
+          - variables:
+              text: >-
+                {{ wearer }} may have fallen{{ ' at ' ~ when if when else '' }} and did not answer on the
+                watch.{{ ' Tap for the place on a map.' if has_place else ' No location from the watch.' }}
+                Check on them. Call 911 if they need help.{{ ' ' ~ update_note if update_note else '' }}
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: Fall alert
+                    message: "{{ text }}"
+                    data: "{{ fall_data }}"
+          - if: "{{ sirens | length > 0 }}"
+            then:
+              - action: siren.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: !input sirens
+          - if: "{{ locks | length > 0 }}"
+            then:
+              - action: lock.unlock
+                continue_on_error: true
+                target:
+                  entity_id: !input locks
+          - if: "{{ lights | length > 0 }}"
+            then:
+              - if: "{{ light_mode == 'flash' }}"
+                then:
+                  - action: light.turn_on
+                    continue_on_error: true
+                    target:
+                      entity_id: !input lights
+                    data:
+                      flash: long
+                  - delay: 10
+              - action: light.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: !input lights
+                data:
+                  brightness_pct: 100
+          - if: "{{ tts_engine | length > 0 and speakers | length > 0 }}"
+            then:
+              - repeat:
+                  count: 3
+                  sequence:
+                    - action: tts.speak
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ tts_engine }}"
+                      data:
+                        media_player_entity_id: !input speakers
+                        message: "{{ wearer }} may have fallen. Please go and check on them."
+                    - delay: 30
+          - if: "{{ sirens | length > 0 }}"
+            then:
+              - delay:
+                  minutes: "{{ siren_minutes }}"
+              - action: siren.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: !input sirens
+
+      - alias: The wearer answered after the alert
+        conditions:
+          - condition: template
+            value_template: "{{ event == 'ok' }}"
+        sequence:
+          - if: "{{ sirens | length > 0 }}"
+            then:
+              - action: siren.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: !input sirens
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: Fall alert
+                    message: >-
+                      All clear. {{ wearer }} answered on the watch{{ ' at ' ~ when if when else '' }} and says
+                      they are OK.{{ ' ' ~ update_note if update_note else '' }}
+                    data:
+                      tag: fall-alert
+          - if: "{{ tts_engine | length > 0 and speakers | length > 0 }}"
+            then:
+              - action: tts.speak
+                continue_on_error: true
+                target:
+                  entity_id: "{{ tts_engine }}"
+                data:
+                  media_player_entity_id: !input speakers
+                  message: "All clear. {{ wearer }} says they are OK."
+
+      - alias: A test from the watch
+        conditions:
+          - condition: template
+            value_template: "{{ event == 'test' }}"
+        sequence:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: Fall alert
+                    message: >-
+                      Fall alert test received (blueprint {{ blueprint_version }}, message v{{ version }}).{{
+                      ' Location: ' ~ map_url if has_place else '' }}{{ ' ' ~ update_note if update_note else '' }}
+                    data: "{{ test_data }}"
+
+    default:
+      - alias: Unknown event (or not JSON)
+        if: "{{ newer }}"
+        then:
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: Fall alert
+                    message: >-
+                      The watch sent "{{ event }}" in message v{{ version }}, which this blueprint
+                      ({{ blueprint_version }}) does not know. Update the blueprint.

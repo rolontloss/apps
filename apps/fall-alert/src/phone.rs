@@ -3,8 +3,9 @@
 //! - The address is in the app's storage on the phone, key [`URL_KEY`], `https://` only. Nothing is typed on the
 //!   watch. A secret the service needs (a token) is a header the user sets on the app's page in FMC Companion; it
 //!   stays on the phone.
-//! - The request is `POST <address>` with the body [`Kind::body`]: `{"event":"fall"}`, `{"event":"ok"}` or
-//!   `{"event":"test"}`. Nothing personal: the service that receives it knows whom to alert and how.
+//! - The request is `POST <address>` with the versioned body of `message.rs` (`message.schema.json`):
+//!   `{"event":"fall","v":1,...}` with the time and, when the GPS has a fix, the place. The place crosses Bluetooth
+//!   only inside a fall's request (or a test's, the user's own choice to check the path).
 //! - A fall is sent again until the service answers 2xx, while the app runs. After it, a notification on the phone
 //!   (`notify`) as a second sign.
 
@@ -22,22 +23,8 @@ pub const TRIES: u8 = 4;
 /// Space between two parts of a request: the outbox holds 4 messages.
 pub const PART_MS: u32 = 50;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    Fall,
-    Ok,
-    Test,
-}
-
-impl Kind {
-    pub fn body(self) -> &'static [u8] {
-        match self {
-            Kind::Fall => br#"{"event":"fall"}"#,
-            Kind::Ok => br#"{"event":"ok"}"#,
-            Kind::Test => br#"{"event":"test"}"#,
-        }
-    }
-}
+pub use crate::message::Event as Kind;
+use crate::message::MAX as BODY_MAX;
 
 /// What the phone side is up to, for the screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,8 +75,10 @@ pub struct Phone {
     checked: bool,
     allowed: bool,
     note: Note,
-    /// The post wanted now.
+    /// The post wanted now, and its body.
     want: Option<Kind>,
+    body: [u8; BODY_MAX],
+    body_len: usize,
     tries: u8,
     /// A notification on the phone is due (after a fall's request).
     notify: bool,
@@ -122,6 +111,8 @@ impl Phone {
             allowed: false,
             note: Note::Checking,
             want: None,
+            body: [0; BODY_MAX],
+            body_len: 0,
             tries: 0,
             notify: false,
             last: None,
@@ -151,17 +142,32 @@ impl Phone {
         self.next(now);
     }
 
-    /// Ask the service. A fall replaces a test. An "ok" replaces a fall still being sent (it may have reached the
-    /// service without an answer coming back, so the "ok" goes anyway); a test does not replace a fall.
-    pub fn post(&mut self, kind: Kind, now: u32) {
+    /// Ask the service with `body` (`message.rs`). A fall replaces a test. An "ok" replaces a fall still being sent
+    /// (it may have reached the service without an answer coming back, so the "ok" goes anyway); a test does not
+    /// replace a fall.
+    pub fn post(&mut self, kind: Kind, body: &[u8], now: u32) {
         if self.want == Some(Kind::Fall) && kind == Kind::Test {
             return;
         }
+        self.set_body(body);
         self.want = Some(kind);
         self.notify = kind == Kind::Fall;
         self.tries = 0;
         self.note = Note::Sending;
         self.next(now);
+    }
+
+    /// A newer body for the post still waiting (a GPS fix came after the fall): the next try sends it.
+    pub fn update(&mut self, kind: Kind, body: &[u8]) {
+        if self.want == Some(kind) {
+            self.set_body(body);
+        }
+    }
+
+    fn set_body(&mut self, body: &[u8]) {
+        let n = body.len().min(BODY_MAX);
+        self.body[..n].copy_from_slice(&body[..n]);
+        self.body_len = n;
     }
 
     /// The user said OK before the fall was sent: nothing goes out.
@@ -242,11 +248,12 @@ impl Phone {
             Op::Caps => {
                 send(&rpc::caps(id));
             }
-            Op::Post(kind) => {
+            Op::Post(_) => {
                 let url = self.url;
                 let url = core::str::from_utf8(&url[..self.url_len]).unwrap_or("");
+                let body = &self.body[..self.body_len];
                 let mut out = [0u8; rpc::JOINED_MAX];
-                let Some(p) = rpc::http_request(id, rpc::http::POST, url, kind.body(), &mut out) else {
+                let Some(p) = rpc::http_request(id, rpc::http::POST, url, body, &mut out) else {
                     // an address the phone would refuse: wait for a better one
                     self.have_url = false;
                     self.note = Note::SetUp;
@@ -255,7 +262,7 @@ impl Phone {
                     return;
                 };
                 self.parts = p.total();
-                self.joined_len = 2 + url.len() + kind.body().len();
+                self.joined_len = 2 + url.len() + body.len();
                 self.joined[..self.joined_len].copy_from_slice(&out[..self.joined_len]);
                 self.part = 0;
                 self.sent_id = id;
@@ -409,6 +416,26 @@ mod tests {
 
     const URL: &str = "https://hooks.example.com/api/webhook/fall-test";
 
+    fn body(kind: Kind) -> Vec<u8> {
+        let mut buf = [0u8; BODY_MAX];
+        let n = crate::message::Message { event: kind, time: Some(1_797_000_000), place: None }.write(&mut buf);
+        buf[..n].to_vec()
+    }
+
+    fn text(kind: Kind) -> String {
+        String::from_utf8(body(kind)).unwrap()
+    }
+
+    trait Post {
+        fn send(&mut self, kind: Kind, now: u32);
+    }
+
+    impl Post for Phone {
+        fn send(&mut self, kind: Kind, now: u32) {
+            self.post(kind, &body(kind), now);
+        }
+    }
+
     /// A fake phone: what the watch sent, and answers built as Companion would.
     struct Fake {
         phone: Phone,
@@ -529,9 +556,9 @@ mod tests {
     fn a_fall_posts_then_notifies() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
-        assert_eq!(f.posted(), (URL.to_string(), r#"{"event":"fall"}"#.to_string()));
+        assert_eq!(f.posted(), (URL.to_string(), text(Kind::Fall)));
         assert_eq!(f.phone.note(), Note::Sending);
         f.http(200);
         assert_eq!(f.phone.note(), Note::Sent);
@@ -542,10 +569,27 @@ mod tests {
     }
 
     #[test]
+    fn a_later_fix_goes_with_the_next_try() {
+        let mut f = Fake::new();
+        f.ready();
+        f.phone.send(Kind::Fall, f.now);
+        f.tick(0);
+        assert!(!f.posted().1.contains("lat"));
+        let mut buf = [0u8; BODY_MAX];
+        let place = Some(crate::message::Place { lat_e7: 476_062_095, lon_e7: -1_223_320_708 });
+        let n = crate::message::Message { event: Kind::Fall, time: Some(1_797_000_000), place }.write(&mut buf);
+        f.phone.update(Kind::Fall, &buf[..n]);
+        f.phone.update(Kind::Test, b"{}"); // not the post that waits: ignored
+        f.tick(LONGEST_MS);
+        f.tick(PART_MS); // the longer body takes a second part
+        assert!(f.posted().1.ends_with(r#""lat":47.6062095,"lon":-122.3320708}"#), "{}", f.posted().1);
+    }
+
+    #[test]
     fn a_fall_keeps_trying_while_the_phone_is_silent() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
         for _ in 0..20 {
             let n = f.sent.len();
@@ -561,7 +605,7 @@ mod tests {
     fn a_fall_keeps_trying_after_an_error_code() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
         f.http(500);
         assert_eq!(f.phone.note(), Note::Failed(500));
@@ -580,7 +624,7 @@ mod tests {
         f.tick(0);
         f.answer(rpc::OK, &[]);
         assert_eq!(f.phone.note(), Note::Untested);
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
         f.answer(rpc::ASK, &[]);
         assert_eq!(f.phone.note(), Note::Allow);
@@ -595,7 +639,7 @@ mod tests {
     #[test]
     fn a_fall_without_an_address_waits_for_one() {
         let mut f = Fake::new();
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
         f.answer(rpc::OK, &[]);
         assert_eq!(f.phone.note(), Note::SetUp);
@@ -609,15 +653,15 @@ mod tests {
     fn ok_after_the_alert_tells_the_service() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
         f.http(200);
         f.tick(0);
         assert_eq!(f.method(), rpc::method::NOTIFY);
         f.answer(rpc::OK, &[]);
-        f.phone.post(Kind::Ok, f.now);
+        f.phone.send(Kind::Ok, f.now);
         f.tick(0);
-        assert_eq!(f.posted().1, r#"{"event":"ok"}"#);
+        assert_eq!(f.posted().1, text(Kind::Ok));
         f.http(200);
         assert_eq!(f.phone.last, Some((Kind::Ok, true)));
     }
@@ -626,12 +670,12 @@ mod tests {
     fn ok_while_the_fall_is_still_out_replaces_it() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.tick(0);
         let fall_id = f.id();
-        f.phone.post(Kind::Ok, f.now);
+        f.phone.send(Kind::Ok, f.now);
         f.tick(0);
-        assert_eq!(f.posted().1, r#"{"event":"ok"}"#);
+        assert_eq!(f.posted().1, text(Kind::Ok));
         // the fall's late answer is not the ok's
         f.phone.take(&[b'R', b'1', b'A', fall_id, rpc::OK, 0, 1, 200, 0, 0, 0], f.now);
         assert_eq!(f.phone.note(), Note::Sending);
@@ -646,7 +690,7 @@ mod tests {
     fn cancel_before_sending_sends_nothing() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Test, f.now);
+        f.phone.send(Kind::Test, f.now);
         f.phone.cancel(f.now);
         let n = f.sent.len();
         f.tick(0);
@@ -659,9 +703,9 @@ mod tests {
     fn a_test_gives_up() {
         let mut f = Fake::new();
         f.ready();
-        f.phone.post(Kind::Test, f.now);
+        f.phone.send(Kind::Test, f.now);
         f.tick(0);
-        assert_eq!(f.posted().1, r#"{"event":"test"}"#);
+        assert_eq!(f.posted().1, text(Kind::Test));
         for _ in 0..TRIES {
             f.tick(LONGEST_MS);
         }
@@ -680,12 +724,12 @@ mod tests {
         f.give_url(&long);
         f.tick(0);
         f.answer(rpc::OK, &[&[rpc::method::HTTP_REQUEST]]);
-        f.phone.post(Kind::Fall, f.now);
+        f.phone.send(Kind::Fall, f.now);
         f.full = true;
         f.tick(0);
         f.full = false;
         f.tick(PART_MS);
         f.tick(PART_MS);
-        assert_eq!(f.posted(), (long, r#"{"event":"fall"}"#.to_string()));
+        assert_eq!(f.posted(), (long, text(Kind::Fall)));
     }
 }

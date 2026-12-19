@@ -1,4 +1,4 @@
-//! The three screens: watching, "Are you OK?" with the countdown, and the alert.
+//! The three screens: watching (with the background switch), "Are you OK?" with the countdown, and the alert.
 
 use crate::flow::{ASK_MS, Stage, TEST_ASK_MS};
 use crate::phone::Note;
@@ -14,6 +14,35 @@ const KEY: Rgb = Rgb(60, 60, 60);
 pub const BUTTON_Y: i32 = 352;
 pub const BUTTON_H: i32 = 64;
 const BUTTON_W: i32 = 200;
+
+/// The background switch at the top of the watching screen.
+pub const SWITCH_Y: i32 = 88;
+pub const SWITCH_H: i32 = 44;
+const SWITCH_W: i32 = 300;
+
+/// The background watch as the loader reports it (`Api::fall_watch`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Background {
+    Off,
+    On,
+    /// The firmware or the App Loader has none: the switch is not drawn.
+    Missing,
+}
+
+impl Background {
+    pub fn from_code(code: i32) -> Background {
+        match code {
+            0 => Background::Off,
+            1 => Background::On,
+            _ => Background::Missing,
+        }
+    }
+}
+
+/// A tap on the background switch.
+pub fn on_switch(x: i32, y: i32) -> bool {
+    (C - SWITCH_W / 2..=C + SWITCH_W / 2).contains(&x) && (SWITCH_Y - 8..=SWITCH_Y + SWITCH_H + 8).contains(&y)
+}
 
 /// A tap on the button.
 pub fn on_button(x: i32, y: i32) -> bool {
@@ -43,22 +72,32 @@ fn button(s: &mut impl Surface, label: &str, fill: Rgb, ink: Rgb) {
 }
 
 /// The whole screen.
-pub fn frame(s: &mut impl Surface, stage: Stage, left_s: u32, phone: Note, alerting: bool) {
+pub fn frame(s: &mut impl Surface, stage: Stage, left_s: u32, phone: Note, alerting: bool, bg: Background) {
     s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
     match stage {
-        Stage::Watch => watch(s, phone),
+        Stage::Watch => watch(s, phone, bg),
         Stage::Ask { test, .. } => ask(s, left_s, test),
         Stage::Alerted { test } => alerted(s, phone, alerting, test),
     }
 }
 
-fn watch(s: &mut impl Surface, phone: Note) {
+fn watch(s: &mut impl Surface, phone: Note, bg: Background) {
     // a request just went through: the path works
     let phone = if phone == Note::Sent { Note::Ready } else { phone };
-    font::centre(s, C, 62, "Fall alert", DIM.rgb565());
-    draw::ring(s, C, 190, 58, 66, ORANGE, BLACK);
-    draw::disc(s, C, 190, 14, ORANGE, BLACK);
-    font::centre(s, C, 272, "Watching", WHITE.rgb565());
+    font::centre(s, C, 50, "Fall alert", DIM.rgb565());
+    let (label, fill, ink) = match bg {
+        Background::On => (Some("In background: On"), ORANGE, BLACK),
+        Background::Off => (Some("In background: Off"), KEY, WHITE),
+        Background::Missing => (None, KEY, WHITE),
+    };
+    if let Some(label) = label {
+        draw::rrect(s, C - SWITCH_W / 2, SWITCH_Y, SWITCH_W, SWITCH_H, SWITCH_H / 2, fill, BLACK);
+        font::centre(s, C, SWITCH_Y + SWITCH_H / 2 - 11, label, ink.rgb565());
+    }
+    draw::ring(s, C, 200, 44, 52, ORANGE, BLACK);
+    draw::disc(s, C, 200, 12, ORANGE, BLACK);
+    font::centre(s, C, 272, if bg == Background::On { "Watching, also when closed" } else { "Watching" },
+                 WHITE.rgb565());
     let ok = phone == Note::Ready;
     font::centre(s, C, 304, note(phone), if ok { DIM.rgb565() } else { ORANGE.rgb565() });
     button(s, "Test", KEY, WHITE);
@@ -128,10 +167,12 @@ mod tests {
             for stage in [Stage::Watch, Stage::Ask { since: 0, test: false }, Stage::Ask { since: 0, test: true },
                           Stage::Alerted { test: false }, Stage::Alerted { test: true }] {
                 for left in [0, 9, 30] {
-                    let mut p = Probe::default();
-                    frame(&mut p, stage, left, n, true);
-                    assert!(p.rects > 10);
-                    assert_eq!(p.oob, 0, "{stage:?} {n:?} {left}");
+                    for bg in [Background::Off, Background::On, Background::Missing] {
+                        let mut p = Probe::default();
+                        frame(&mut p, stage, left, n, true, bg);
+                        assert!(p.rects > 10);
+                        assert_eq!(p.oob, 0, "{stage:?} {n:?} {left} {bg:?}");
+                    }
                 }
             }
         }
@@ -144,6 +185,24 @@ mod tests {
         }
         // at y 96 the round panel is 382 px wide
         assert!(text::chars("Are you OK?") as i32 * 8 * 4 < 382);
+        for l in ["In background: On", "In background: Off"] {
+            assert!(font::width(l) < SWITCH_W - 40, "{l}");
+        }
+        // the switch's top corners stay on the round panel (radius 233)
+        let (dx, dy) = (SWITCH_W / 2 - SWITCH_H / 2, C - SWITCH_Y - SWITCH_H / 2);
+        assert!(dx * dx + dy * dy < (233 - SWITCH_H / 2) * (233 - SWITCH_H / 2));
+        assert!(font::width("Watching, also when closed") < 380);
+    }
+
+    #[test]
+    fn the_switch_is_the_top_middle() {
+        assert!(on_switch(C, SWITCH_Y + 20));
+        assert!(!on_switch(C, 200));
+        assert!(!on_switch(C, BUTTON_Y + 30));
+        assert!(!on_button(C, SWITCH_Y + 20));
+        assert_eq!(Background::from_code(1), Background::On);
+        assert_eq!(Background::from_code(-95), Background::Missing);
+        assert_eq!(Background::from_code(-22), Background::Missing);
     }
 
     #[test]

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/fmctools/apps/main/apps/fall-alert/message.schema.json",
+  "title": "Fall alert message",
+  "description": "The body of the POST the Fall alert app has FMC Companion send to alert.url. Readers ignore fields they do not know. New fields keep v; a change that breaks a reader (a field renamed, removed or with a new meaning) raises v, and blueprint.yaml handles the old and the new version. The app's tests check every message it can build against this file; scripts/check-blueprints checks that every field blueprint.yaml reads is listed here.",
+  "type": "object",
+  "required": ["event", "v"],
+  "properties": {
+    "event": {
+      "description": "fall: the watch saw a hard fall and nobody answered within 30 s. ok: the user answered after a fall alert went out. test: the user ran Test on the watch.",
+      "enum": ["fall", "ok", "test"]
+    },
+    "v": {
+      "description": "Message version. 1 is the first versioned message; the app's first build sent {\"event\": ...} alone, with no v.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1
+    },
+    "time": {
+      "description": "Unix time in seconds (UTC) of the event: the fall the watch saw, the tap, the test. Left out while the watch clock has never been set from the phone.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "lat": {
+      "description": "Latitude in degrees (north positive), 7 decimals, from the watch's GPS when it has a fix. Comes with lon.",
+      "type": "number",
+      "minimum": -90,
+      "maximum": 90
+    },
+    "lon": {
+      "description": "Longitude in degrees (east positive), 7 decimals, from the watch's GPS when it has a fix. Comes with lat.",
+      "type": "number",
+      "minimum": -180,
+      "maximum": 180
+    }
+  },
+  "dependentRequired": {
+    "lat": ["lon"],
+    "lon": ["lat"]
+  },
+  "additionalProperties": true,
+  "examples": [
+    {"event": "fall", "v": 1, "time": 1797000000, "lat": 47.6062095, "lon": -122.3320708},
+    {"event": "ok", "v": 1, "time": 1797000090},
+    {"event": "test", "v": 1}
+  ]
+}
