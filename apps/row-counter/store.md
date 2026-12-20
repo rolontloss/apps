@@ -1,4 +1,4 @@
-A row counter for knitting and crochet, worn on your wrist. Tap the screen at the end of
+A row counter for knitting and crochet. Tap the screen at the end of
 each row; the watch buzzes once, and twice when the row finishes a pattern repeat. Under the row number it says where
 you are in the pattern, for example "Repeat 3, row 5 of 8".
 
