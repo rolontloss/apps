@@ -6,7 +6,7 @@ The screen stays on while a route is active.
 Without a drive, the app shows **Home** and **Work** buttons: a tap asks the phone to start the drive there from
 where you are. The phone tells the watch only which of the two are set, never where they are.
 
-What goes over Bluetooth is the turn, the road name, the route and your position in metres from the start of the
+What goes over Bluetooth is the turn, the road name, the route and your position in meters from the start of the
 route: never latitude and longitude, and never the destination's name. The watch's app channel can be read by any
 device in Bluetooth range, so a nearby listener could still see the shape of the drive and the road names.
 
