@@ -36,6 +36,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
 | [`fall-alert`](apps/fall-alert) | While open, asks "Are you OK?" after a hard fall and, with no answer, has the phone send a web request to a service you set up (needs FMC Companion; a helper, not an emergency device) |
 | [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
+| [`moody-teas`](apps/moody-teas) | A Moody Teas member code to scan at the register, with the leaves, sent over by the Moody Teas phone app |
 | [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
 | [`accent`](apps/accent) | One accent color for the whole watch, or follow the watch face; set on the watch or from FMC Companion |
 | [`slumber-cafe`](apps/slumber-cafe) | A resident of your Slumber Cafe in a pixel room: pet them until they purr themselves to sleep |
