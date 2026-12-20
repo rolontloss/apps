@@ -46,6 +46,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`show-this`](apps/show-this) | Twelve big messages to hold up when you can't talk or can't hear: Yes, No, Thank you, I can't hear you and more |
 | [`tennis-score`](apps/tennis-score) | A tennis match score: tap your side or theirs for each point; games, sets and a tiebreak, best of three, and the crown takes points back |
 | [`golf-scorecard`](apps/golf-scorecard) | An 18-hole golf scorecard: strokes on the crown, par per hole, the total against par and a summary after the last hole |
+| [`race-pace`](apps/race-pace) | The pace a mile and a kilometer for the finish time you want over a mile, 5K, 10K, half marathon or marathon |
 
 | [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 | [`ringtone`](apps/ringtone) | Your own call ringtone on the Watch 3 Pro, cut from a video or a sound on the iPhone (needs FMC Companion) |
