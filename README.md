@@ -40,6 +40,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
 | [`accent`](apps/accent) | One accent color for the whole watch, or follow the watch face; set on the watch or from FMC Companion |
 | [`slumber-cafe`](apps/slumber-cafe) | A resident of your Slumber Cafe in a pixel room: pet them until they purr themselves to sleep |
+| [`safe-temps`](apps/safe-temps) | How hot the middle of your food has to get: the safe minimum internal temperature for ten kinds of food, in Fahrenheit and Celsius |
 
 | [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 | [`ringtone`](apps/ringtone) | Your own call ringtone on the Watch 3 Pro, cut from a video or a sound on the iPhone (needs FMC Companion) |
