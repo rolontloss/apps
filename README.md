@@ -58,6 +58,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`kitchen-converter`](apps/kitchen-converter) | Cups, spoons, ounces, pounds and oven heat to metric and back, with the crown and two buttons |
 | [`sale-price`](apps/sale-price) | What you pay after the discount and the sales tax, to the cent; the tax rate is kept |
 | [`better-buy`](apps/better-buy) | Two packages, their prices and sizes: which one costs less for what you get, and by how many percent |
+| [`tip-and-split`](apps/tip-and-split) | The tip and what each person owes, shares rounded up to the cent; tip and party size are kept |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
