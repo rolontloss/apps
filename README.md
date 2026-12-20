@@ -48,6 +48,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 | [`ringtone`](apps/ringtone) | Your own call ringtone on the Watch 3 Pro, cut from a video or a sound on the iPhone (needs FMC Companion) |
 | [`coffee-ratio`](apps/coffee-ratio) | Grams of coffee and the brew ratio on the crown give the water to pour, in grams and fluid ounces |
+| [`lights-out`](apps/lights-out) | Every tap flips a light and its four neighbors: turn all 25 off, with a move count and the game kept |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
