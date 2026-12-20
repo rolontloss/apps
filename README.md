@@ -55,6 +55,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`lights-out`](apps/lights-out) | Every tap flips a light and its four neighbors: turn all 25 off, with a move count and the game kept |
 | [`code-breaker`](apps/code-breaker) | Find a hidden code of four digits, 1 to 6, in eight tries: tap a digit to pick it, turn it with the crown |
 | [`double-up`](apps/double-up) | Slide and join matching tiles to keep doubling: tap toward a side, turn the crown back to undo, the game and best score kept |
+| [`kitchen-converter`](apps/kitchen-converter) | Cups, spoons, ounces, pounds and oven heat to metric and back, with the crown and two buttons |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
