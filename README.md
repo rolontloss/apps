@@ -43,6 +43,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`safe-temps`](apps/safe-temps) | How hot the middle of your food has to get: the safe minimum internal temperature for ten kinds of food, in Fahrenheit and Celsius |
 | [`gym-log`](apps/gym-log) | Weight, reps and sets for the weight room, with a rest countdown that buzzes when the next set is due |
 | [`baby-log`](apps/baby-log) | Feeds, diapers and sleep with one tap each and how long ago each was, today's counts, the history with Remove, and Clear |
+| [`show-this`](apps/show-this) | Twelve big messages to hold up when you can't talk or can't hear: Yes, No, Thank you, I can't hear you and more |
 
 | [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 | [`ringtone`](apps/ringtone) | Your own call ringtone on the Watch 3 Pro, cut from a video or a sound on the iPhone (needs FMC Companion) |
