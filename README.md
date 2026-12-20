@@ -38,6 +38,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
 | [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
 | [`accent`](apps/accent) | One accent color for the whole watch, or follow the watch face; set on the watch or from FMC Companion |
+| [`slumber-cafe`](apps/slumber-cafe) | A resident of your Slumber Cafe in a pixel room: pet them until they purr themselves to sleep |
 
 | [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 ## Make your own app
