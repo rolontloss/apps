@@ -1,10 +1,13 @@
 //! The phone's choice: key `accent` in the app's storage in FMC Companion (an `fmc://set` link, or typed on the
-//! app's page). Asked when the app opens and on `RESUME`; the value is short, so one record holds it.
+//! app's page). Asked when the app opens and on `RESUME`; the value is short, so one record holds it. What the watch
+//! has goes back under `on-watch`, for the Accent page to show.
 
-use companion_rpc::{Call, Got, Msg, storage_get, storage_length};
+use companion_rpc::{Call, Got, JOINED_MAX, Msg, storage_get, storage_length, storage_put};
 
 /// The phone storage key.
 pub const KEY: &str = "accent";
+/// The key the app writes: what the watch has (`model::on_watch`).
+pub const ON_WATCH_KEY: &str = "on-watch";
 /// The longest value read; a longer one is no choice anyway.
 pub const VALUE_MAX: usize = 32;
 const LONGEST_MS: u32 = 60_000;
@@ -33,6 +36,12 @@ impl Fetch {
 
     pub fn wait(&self, now: u32) -> u32 {
         self.call.wait(now)
+    }
+
+    /// `storage.put` of what the watch has, one part; its answer is not waited for.
+    pub fn on_watch(&mut self, value: &[u8], out: &mut [u8; JOINED_MAX]) -> Option<Msg> {
+        self.ids = self.ids.wrapping_add(1);
+        storage_put(self.ids, ON_WATCH_KEY, value, out)?.next()
     }
 
     /// A message from the phone. `Some(value)` once the whole value came; no value, an error or a value over
@@ -78,6 +87,18 @@ mod tests {
         assert_eq!(&req.as_bytes()[5..], b"accent");
         assert_eq!(f.take(&reply(id, 0, 2, &4u16.to_le_bytes())), None);
         assert_eq!(f.take(&reply(id, 1, 2, b"Teal")), Some(&b"Teal"[..]));
+    }
+
+    #[test]
+    fn tells_the_phone_in_one_part() {
+        let mut f = Fetch::new();
+        let mut out = [0u8; JOINED_MAX];
+        let m = f.on_watch(b"Teal;older-loader", &mut out).unwrap();
+        let bytes = m.as_bytes();
+        assert_eq!(&bytes[..3], b"R1Q");
+        assert!(bytes.ends_with(b"\x08on-watchTeal;older-loader"));
+        // a reply to it is not the value asked for
+        assert_eq!(f.take(&reply(bytes[3], 0, 1, &[])), None);
     }
 
     #[test]
