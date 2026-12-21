@@ -63,6 +63,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "baby-log"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "backtrack"
 version = "0.1.0"
 dependencies = [
@@ -77,6 +85,14 @@ dependencies = [
  "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
+]
+
+[[package]]
+name = "better-buy"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
@@ -193,6 +209,22 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "code-breaker"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "coffee-ratio"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
 
 [[package]]
 name = "companion-rpc"
@@ -320,6 +352,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "double-up"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "fall-alert"
 version = "0.1.0"
 dependencies = [
@@ -376,7 +416,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "golf-scorecard"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "guitar-chords"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "gym-log"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -438,6 +494,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitchen-converter"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "lake-cast"
 version = "0.1.0"
 dependencies = [
@@ -458,6 +522,14 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "lights-out"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
 
 [[package]]
 name = "markets"
@@ -488,6 +560,15 @@ name = "mood"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+ "wp2-core",
+]
+
+[[package]]
+name = "moody-teas"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
  "wp2-core",
 ]
 
@@ -529,6 +610,14 @@ dependencies = [
  "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
+]
+
+[[package]]
+name = "race-pace"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
@@ -584,6 +673,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "ringtone"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "row-counter"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "safe-temps"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "sale-price"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -606,6 +727,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "show-this"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "site-calc"
 version = "0.1.0"
 dependencies = [
@@ -621,6 +750,14 @@ dependencies = [
 
 [[package]]
 name = "sky-hop"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "slumber-cafe"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -673,6 +810,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tennis-score"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "tetris"
 version = "0.1.0"
 dependencies = [
@@ -685,6 +830,14 @@ name = "tic-tac-toe"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
+name = "tip-and-split"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
