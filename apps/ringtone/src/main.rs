@@ -463,7 +463,7 @@ mod device {
         let mut inbox = [0u8; 8];
         // what is on the screen: the page and whether the watch rings with the ringtone
         let mut shown = (page, switched_on());
-        // the touch that opened the app waits in the queue while it saves: it is no tap on this screen
+        // touches made while "Saving your ringtone" was up were not taps on this screen
         let mut waiting = None;
         while let Some(event) = api.event(0) {
             if !matches!(event.kind, TOUCH_DOWN | TOUCH_MOVE | TOUCH_UP) {
