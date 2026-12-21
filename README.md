@@ -27,6 +27,7 @@ widgets) and [`sky-hop`](apps/sky-hop) (a game).
 | [`tip-and-split`](apps/tip-and-split) | The tip and what each person owes, shares rounded up to the cent; tip and party size are kept |
 | [`forty-forks`](apps/forty-forks) | A story in messages over five real days: your sister, forty marked forks and a roof that comes down Friday |
 | [`night-lot`](apps/night-lot) | A tilt maze: roll a steel ball through six round mazes to the lamp at the center, with a best time for each |
+| [`quiet-swarm`](apps/quiet-swarm) | A game you win by slowing your pulse: a swarm of bees flies wide at the heart rate you start with and lands on an almond branch as it drops |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
