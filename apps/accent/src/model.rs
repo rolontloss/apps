@@ -29,12 +29,16 @@ pub struct Model {
     /// The phone's value that was last applied, so a phone value is applied once and a watch choice after it stays.
     phone: [u8; PHONE_MAX],
     phone_len: u8,
+    /// A new phone value, taken as applied only once the loader set it (`applied`): one an older loader refuses
+    /// is tried again the next time the app opens.
+    pending: [u8; PHONE_MAX],
+    pending_len: u8,
 }
 
 impl Model {
     pub fn new(now: Setting) -> Model {
         let at = if now.choice == CUSTOM { CUSTOM } else { now.choice.min(COLORS.len() as u8) };
-        Model { at, now, phone: [0; PHONE_MAX], phone_len: 0 }
+        Model { at, now, phone: [0; PHONE_MAX], phone_len: 0, pending: [0; PHONE_MAX], pending_len: 0 }
     }
 
     /// Stops on the crown: Custom only while the watch has a custom color saved.
@@ -90,20 +94,27 @@ impl Model {
     }
 
     /// A value from the phone (key `accent`). `Some(wish)` when it is new and names a choice or a color; the caller
-    /// sets it. A value seen before does nothing, so a later pick on the watch is kept.
+    /// sets it and then calls `applied`. A value applied before does nothing, so a later pick on the watch is kept;
+    /// the phone adds a pick number (`;N`) so the same color picked again is a new value.
     pub fn from_phone(&mut self, value: &[u8]) -> Option<Wish> {
         let v = &value[..value.len().min(PHONE_MAX)];
         if v == &self.phone[..usize::from(self.phone_len)] {
             return None;
         }
         let wish = parse(v)?;
-        self.phone[..v.len()].copy_from_slice(v);
-        self.phone_len = v.len() as u8;
+        self.pending[..v.len()].copy_from_slice(v);
+        self.pending_len = v.len() as u8;
         self.at = match wish {
             Wish::Choice(c) => c,
             Wish::Rgb(_) => CUSTOM,
         };
         Some(wish)
+    }
+
+    /// The loader set the phone's value: it is not applied again.
+    pub fn applied(&mut self) {
+        self.phone = self.pending;
+        self.phone_len = self.pending_len;
     }
 
     pub fn save(&self, out: &mut [u8; BLOB_MAX]) -> usize {
@@ -144,9 +155,9 @@ pub fn hex(rgb: u32) -> [u8; 7] {
 }
 
 /// A phone value: a color's name, "Follow face" or "face" (any case, spaces around ignored), its number 0..=8, or
-/// a hex color: `#22CFE0`, `#2CE`, or six digits without the `#`.
+/// a hex color: `#22CFE0`, `#2CE`, or six digits without the `#`; then, from FMC Companion, `;` and a pick number.
 pub fn parse(value: &[u8]) -> Option<Wish> {
-    let v = value.trim_ascii();
+    let v = value.split(|&b| b == b';').next().unwrap_or(value).trim_ascii();
     if v.eq_ignore_ascii_case(b"follow face") || v.eq_ignore_ascii_case(b"face") {
         return Some(Wish::Choice(FOLLOW_FACE));
     }
@@ -165,14 +176,32 @@ pub fn parse(value: &[u8]) -> Option<Wish> {
     None
 }
 
-/// What the screen says under the name: whether it is the watch's choice, and where Follow face takes its color.
+/// What the screen says under the name: whether it is the watch's choice, where Follow face takes its color, and
+/// how to set the one shown or leave without setting it.
 pub fn note(m: &Model) -> &'static str {
     match (m.current(), m.at, m.now.source) {
         (true, FOLLOW_FACE, Source::Stock) => "Set, face color unknown",
-        (true, ..) => "Set",
-        (false, FOLLOW_FACE, _) if m.face_unknown() => "Face color unknown",
-        _ => "",
+        (true, ..) => "Set. Swipe right to leave",
+        (false, FOLLOW_FACE, _) if m.face_unknown() => "Face unknown. Press to set",
+        _ => "Press to set, swipe to leave",
     }
+}
+
+/// What FMC Companion shows as the watch's setting (key `on-watch`): the choice's name or the custom color as
+/// `#RRGGBB`, then `;older-loader` when the loader refused a custom color from the phone. Its length.
+pub fn on_watch(now: &Setting, refused: bool, out: &mut [u8; 32]) -> usize {
+    let hex_text;
+    let what: &[u8] = match (now.choice, now.custom) {
+        (CUSTOM, Some(c)) => {
+            hex_text = hex(rgb888(c));
+            &hex_text
+        }
+        (c, _) => name(c).as_bytes(),
+    };
+    let tail: &[u8] = if refused { b";older-loader" } else { b"" };
+    out[..what.len()].copy_from_slice(what);
+    out[what.len()..what.len() + tail.len()].copy_from_slice(tail);
+    what.len() + tail.len()
 }
 
 #[cfg(test)]
@@ -220,15 +249,15 @@ mod tests {
     #[test]
     fn previews_the_face_or_the_color() {
         let mut m = Model::new(setting(0, 0xF202));
-        assert_eq!((m.preview(), m.current(), note(&m)), (0xF202, true, "Set"));
+        assert_eq!((m.preview(), m.current(), note(&m)), (0xF202, true, "Set. Swipe right to leave"));
         m.turn(5);
-        assert_eq!((m.name(), m.preview(), m.current(), note(&m)), ("Teal", 0x267C, false, ""));
+        assert_eq!((m.name(), m.preview(), m.current(), note(&m)), ("Teal", 0x267C, false, "Press to set, swipe to leave"));
         let m = Model::new(setting(0, 0));
         assert_eq!((m.preview(), note(&m)), (STOCK, "Set, face color unknown"));
         let mut m = Model::new(setting(3, 0));
-        assert_eq!((m.name(), note(&m)), ("Amber", "Set"));
+        assert_eq!((m.name(), note(&m)), ("Amber", "Set. Swipe right to leave"));
         m.turn(-3);
-        assert_eq!(note(&m), "Face color unknown");
+        assert_eq!(note(&m), "Face unknown. Press to set");
     }
 
     #[test]
@@ -248,6 +277,10 @@ mod tests {
         assert_eq!(parse(b"#12345"), None);
         assert_eq!(parse(b"123"), None);
         assert_eq!(parse(b"Violet!"), None);
+        // FMC Companion's pick number
+        assert_eq!(parse(b"Teal;12"), Some(Choice(5)));
+        assert_eq!(parse(b"#22CFE0;3"), Some(Rgb(0x267C)));
+        assert_eq!(parse(b";4"), None);
         assert_eq!(&hex(0x22CFE0), b"#22CFE0");
     }
 
@@ -256,6 +289,7 @@ mod tests {
         let mut m = Model::new(setting(0, 0));
         assert_eq!(m.from_phone(b"Blue"), Some(Wish::Choice(6)));
         assert_eq!(m.at, 6);
+        m.applied();
         // the user picks on the watch; the same phone value again changes nothing
         m.at = 2;
         assert_eq!(m.from_phone(b"Blue"), None);
@@ -266,9 +300,45 @@ mod tests {
     }
 
     #[test]
+    fn the_same_color_picked_again_on_the_phone_applies() {
+        let mut m = Model::new(setting(0, 0));
+        assert_eq!(m.from_phone(b"Teal;1"), Some(Wish::Choice(5)));
+        m.applied();
+        m.at = 2; // then Amber on the watch
+        assert_eq!(m.from_phone(b"Teal;1"), None);
+        assert_eq!(m.from_phone(b"Teal;2"), Some(Wish::Choice(5)));
+    }
+
+    #[test]
+    fn a_refused_custom_color_is_tried_again() {
+        let mut m = Model::new(setting(0, 0));
+        assert_eq!(m.from_phone(b"#800080;1"), Some(Wish::Rgb(0x8010)));
+        // the loader refused it: not applied, so the next open asks again
+        let mut out = [0u8; BLOB_MAX];
+        let n = m.save(&mut out);
+        let mut next = Model::new(setting(0, 0));
+        next.load(&out[..n]);
+        assert_eq!(next.from_phone(b"#800080;1"), Some(Wish::Rgb(0x8010)));
+    }
+
+    #[test]
+    fn tells_the_phone_what_the_watch_has() {
+        let mut out = [0u8; 32];
+        let n = on_watch(&setting(5, 0), false, &mut out);
+        assert_eq!(&out[..n], b"Teal");
+        let n = on_watch(&setting(0, 0), true, &mut out);
+        assert_eq!(&out[..n], b"Follow face;older-loader");
+        let mut own = setting(CUSTOM, 0);
+        own.custom = Some(0x8010);
+        let n = on_watch(&own, false, &mut out);
+        assert_eq!(&out[..n], b"#840084");
+    }
+
+    #[test]
     fn keeps_the_last_phone_value() {
         let mut m = Model::new(setting(0, 0));
         m.from_phone(b"Pink");
+        m.applied();
         let mut out = [0u8; BLOB_MAX];
         let n = m.save(&mut out);
         let mut back = Model::new(setting(8, 0));
