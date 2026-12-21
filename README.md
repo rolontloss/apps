@@ -25,6 +25,7 @@ widgets) and [`sky-hop`](apps/sky-hop) (a game).
 | [`better-buy`](apps/better-buy) | Two packages, their prices and sizes: which one costs less for what you get, and by how many percent |
 | [`tip-and-split`](apps/tip-and-split) | The tip and what each person owes, shares rounded up to the cent; tip and party size are kept |
 | [`forty-forks`](apps/forty-forks) | A story in messages over five real days: your sister, forty marked forks and a roof that comes down Friday |
+| [`night-lot`](apps/night-lot) | A tilt maze: roll a steel ball through six round mazes to the lamp at the center, with a best time for each |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
