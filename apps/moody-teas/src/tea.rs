@@ -1,4 +1,4 @@
-//! The teas with a steep time, by mood.
+//! The teas with a steep time, each with its mood.
 //!
 //! Names, minutes and water temperature are the Moody Teas steep guide (`https://cafe.moodyteas.co/api/steep`); each
 //! tea's mood is its category in the Moody Teas shop. Read on 2026-12-20. Matcha is whisked, so it has no time here.
@@ -14,6 +14,7 @@ pub enum Mood {
     Wellness,
 }
 
+#[cfg(test)]
 pub const MOODS: [Mood; 5] = [Mood::Calm, Mood::Focus, Mood::Invigorate, Mood::Refreshed, Mood::Wellness];
 
 impl Mood {
@@ -36,10 +37,6 @@ impl Mood {
             Mood::Refreshed => Rgb(0x00, 0xC1, 0xC1),
             Mood::Wellness => Rgb(0x1A, 0x99, 0x83),
         }
-    }
-
-    pub fn blends(self) -> impl Iterator<Item = (u8, &'static Blend)> {
-        BLENDS.iter().enumerate().filter(move |(_, blend)| blend.mood == self).map(|(index, blend)| (index as u8, blend))
     }
 }
 
@@ -93,22 +90,18 @@ pub const BLENDS: [Blend; 23] = [
     blend("Passion Peach", Mood::Wellness, (4, 5), (200, 210)),
 ];
 
-/// The most teas one mood has: what the list of a mood must fit.
-pub const MOST_IN_A_MOOD: usize = 6;
+/// The teas as the list shows them: by name, each by its place in [`BLENDS`].
+pub const LISTED: [u8; BLENDS.len()] = [18, 6, 0, 12, 1, 19, 20, 7, 21, 13, 14, 8, 9, 2, 10, 22, 17, 11, 3, 4, 15, 16, 5];
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_mood_has_teas_that_fit_its_list() {
-        let mut seen = 0;
-        for mood in MOODS {
-            let count = mood.blends().count();
-            assert!((1..=MOST_IN_A_MOOD).contains(&count), "{}", mood.name());
-            seen += count;
-        }
-        assert_eq!(seen, BLENDS.len());
+    fn the_list_has_every_tea_once_by_name() {
+        let names: Vec<String> = LISTED.iter().map(|&blend| BLENDS[usize::from(blend)].name.to_lowercase().replace('ñ', "n")).collect();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "{names:?}");
+        assert!(MOODS.iter().all(|&mood| BLENDS.iter().any(|blend| blend.mood == mood)));
     }
 
     #[test]

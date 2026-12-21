@@ -8,16 +8,21 @@
 //! | phone | `E` `code[15]` `leaves:u32` `goal:u32` `gold:u8` `status_len:u8` `status` `name` | the card of whoever is signed in |
 //! | phone | `D` `code[15]` `leaves:u32` `goal:u32` `name` | the same without the status, for a watch app that does not know `E` |
 //! | phone | `C` `code[15]` `leaves:u32` `name` | the same from a phone app that does not send the goal yet |
+//! | phone | `G` `markets_len:u8` `markets` and then all of `E` after its letter | the card with the market days (`market.rs`) |
+//! | phone | `M` `markets` | the market days alone, when nobody is signed in |
 //! | phone | `X` `code[15]` | they signed out |
 //! | watch | `K` | this card is here |
 //! | watch | `N` | another card is here; it has to leave first |
+//! | watch | `M` | the market days are here |
 //!
 //! Numbers are little-endian; `leaves` is all ones when the phone doesn't know it. `goal` is how many leaves one free
 //! drink takes, 0 when the phone doesn't know it. `gold` is 1 for a gold card. `status` is the member's tier in the
 //! rewards program, at most 24 bytes. `name` is the rest, UTF-8: the first name, or the title a gold member picked.
 //!
-//! The phone also leaves its last `E` or `X` on the watch as the app's start message (the stub's `PUSH`), so the card
+//! The phone also leaves its last `G`, `E` or `X` on the watch as the app's start message (the stub's `PUSH`), so the card
 //! is current when the app opens without the phone near.
+
+use crate::market::Markets;
 
 const PREFIX: &[u8] = b"042";
 pub const CODE: usize = 15;
@@ -32,6 +37,7 @@ pub const MOST: u32 = 9_999_999;
 
 const HERE: &[u8] = b"MT1K";
 const OTHER: &[u8] = b"MT1N";
+const MARKETS: &[u8] = b"MT1M";
 const EMPTY: &[u8] = b"MT1?\0";
 const FULL: &[u8] = b"MT1?\x01";
 
@@ -141,30 +147,24 @@ pub fn hello(card: Option<&Card>) -> &'static [u8] {
     if card.is_some() { FULL } else { EMPTY }
 }
 
-/// One message from the phone: changes `card` and gives the answer to send back.
-pub fn take(card: &mut Option<Card>, m: &[u8]) -> Option<&'static [u8]> {
+/// One message from the phone: changes `card` and `markets` and gives the answer to send back.
+pub fn take(card: &mut Option<Card>, markets: &mut Option<Markets>, m: &[u8]) -> Option<&'static [u8]> {
     let (kind, body) = m.strip_prefix(b"MT1")?.split_first()?;
     match kind {
-        b'C' | b'D' | b'E' => {
-            let mut sent = match kind {
-                b'E' => Card::read_with_status(body)?,
-                b'D' => Card::read(body)?,
-                _ => Card::read_without_goal(body)?,
-            };
-            if let Some(here) = card {
-                if here.code != sent.code {
-                    return Some(OTHER);
-                }
-                sent.leaves = sent.leaves.or(here.leaves);
-                sent.goal = sent.goal.or(here.goal);
-                // a phone app that does not send the status keeps the last one
-                if *kind != b'E' {
-                    (sent.gold, sent.status) = (here.gold, here.status);
-                }
-            }
-            *card = Some(sent);
-            Some(HERE)
+        b'M' => {
+            *markets = Some(Markets::read(body)?);
+            Some(MARKETS)
         }
+        b'G' => {
+            let (&length, rest) = body.split_first()?;
+            let (block, member) = rest.split_at_checked(usize::from(length))?;
+            let read = Markets::read(block)?;
+            // the market days are everybody's: they stay even when the card is another member's
+            let answer = member_card(card, b'E', member)?;
+            *markets = Some(read);
+            Some(answer)
+        }
+        b'C' | b'D' | b'E' => member_card(card, *kind, body),
         b'X' => {
             let code: &[u8; CODE] = body.try_into().ok()?;
             if card.is_some_and(|here| here.code != *code) {
@@ -177,9 +177,33 @@ pub fn take(card: &mut Option<Card>, m: &[u8]) -> Option<&'static [u8]> {
     }
 }
 
+/// The card in a `C`, `D` or `E` message.
+fn member_card(card: &mut Option<Card>, kind: u8, body: &[u8]) -> Option<&'static [u8]> {
+    let mut sent = match kind {
+        b'E' => Card::read_with_status(body)?,
+        b'D' => Card::read(body)?,
+        _ => Card::read_without_goal(body)?,
+    };
+    if let Some(here) = card {
+        if here.code != sent.code {
+            return Some(OTHER);
+        }
+        sent.leaves = sent.leaves.or(here.leaves);
+        sent.goal = sent.goal.or(here.goal);
+        // a phone app that does not send the status keeps the last one
+        if kind != b'E' {
+            (sent.gold, sent.status) = (here.gold, here.status);
+        }
+    }
+    *card = Some(sent);
+    Some(HERE)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    use crate::market::tests::sent;
 
     pub const TEST: &[u8; CODE] = b"0420123456789AB";
     const ELSE: &[u8; CODE] = b"042BBBBBBBBBBBB";
@@ -190,6 +214,14 @@ pub mod tests {
 
     fn with_goal(code: &[u8; CODE], leaves: u32, goal: u32, name: &str) -> Vec<u8> {
         [b"MT1D", &code[..], &leaves.to_le_bytes(), &goal.to_le_bytes(), name.as_bytes()].concat()
+    }
+
+    /// A message about the card alone: the market days stay as they are.
+    fn take(card: &mut Option<Card>, m: &[u8]) -> Option<&'static [u8]> {
+        let mut markets = None;
+        let answer = super::take(card, &mut markets, m);
+        assert_eq!(markets, None);
+        answer
     }
 
     fn away(code: &[u8; CODE]) -> Vec<u8> {
@@ -294,6 +326,34 @@ pub mod tests {
         let mut out = [0; WRITTEN];
         for card in [test(None, None, ""), test(Some(12), Some(100), &"a".repeat(NAME)), member(245, 100, &"a".repeat(NAME), &"b".repeat(STATUS), true)] {
             assert_eq!(Card::read_with_status(card.write(&mut out)), Some(card));
+        }
+    }
+
+    #[test]
+    fn the_market_days_come_alone_or_with_the_card() {
+        let mut block = [0; crate::market::WRITTEN];
+        let block = sent().write(&mut block).to_vec();
+        let princess = member(245, 100, "Tea Princess", "Legend", true);
+        let both = [b"MT1G", &[block.len() as u8][..], &block, princess.write(&mut [0; WRITTEN])].concat();
+        assert!(both.len() <= 128, "{}", both.len());
+        let (mut card, mut markets) = (None, None);
+        assert_eq!(super::take(&mut card, &mut markets, &both), Some(HERE));
+        assert_eq!((card, markets), (Some(princess), Some(sent())));
+        // alone, and to a watch with nobody on it
+        let (mut card, mut markets) = (None, None);
+        assert_eq!(super::take(&mut card, &mut markets, &[b"MT1M", &block[..]].concat()), Some(MARKETS));
+        assert_eq!((card, markets), (None, Some(sent())));
+        // another member's card stays, the market days are taken
+        let mut card = Some(Card { code: *ELSE, ..princess });
+        let mut markets = None;
+        assert_eq!(super::take(&mut card, &mut markets, &both), Some(OTHER));
+        assert_eq!((card.map(|card| card.code), markets), (Some(*ELSE), Some(sent())));
+        // a bad half spoils the whole
+        let short = &both[..both.len() - princess.name.as_str().len() - 20];
+        let odd = [b"MT1G", &[block.len() as u8 + 1][..], &block, princess.write(&mut [0; WRITTEN])].concat();
+        for bad in [short.to_vec(), odd, b"MT1G".to_vec(), b"MT1M".to_vec(), [b"MT1M", &block[..3]].concat()] {
+            let (mut card, mut markets) = (None, None);
+            assert_eq!((super::take(&mut card, &mut markets, &bad), card, markets), (None, None, None), "{bad:?}");
         }
     }
 }

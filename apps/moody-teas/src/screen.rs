@@ -1,24 +1,28 @@
-//! The screens, built from the watch's own parts (`cmf_wp2_app::stock`): the stock list page with its title and rows
-//! for the moods and the teas, a ring, labels in the stock fonts and one pill button for the timer. The member card
-//! is the same labels around a picture of the QR code.
+//! The screens, built from the watch's own parts (`cmf_wp2_app::stock`): the stock pages that swipe sideways, the
+//! stock list with its rows for the teas, a ring, labels in the stock fonts and one pill button for the timer. The
+//! member card is the same labels around a picture of the QR code.
 //!
-//! One screen at a time: [`Screen::show`] deletes the one before in the batch that starts the next. A batch holds
-//! 2 KiB, so a list is sent a row at a time through `send`.
+//! Three pages side by side: the member card, the steep timer, and whether there is a market today. On the page next
+//! to the watch face there is one part at a time and no swiping, which belongs to the face there.
 //!
-//! The only colours that are not the stock ones are the brand's: a mood's own colour in its row's circle, on its ring
-//! and its button, and the member card itself, which is sage, or gold for a gold card, with dark type as on the
-//! phone's card.
+//! Each part is built into its page and deleted when the next one takes its place. A batch holds 2 KiB, so the tea
+//! list is sent a row at a time through `send`.
+//!
+//! The only colours that are not the stock ones are the brand's: a mood's own colour on its tea's row, its ring, its
+//! pill and its button, the sage of a "Yes", and the member card itself, which is sage, or gold for a gold card, with
+//! dark type as on the phone's card.
 
 use crate::card::Card;
 use crate::line::Line;
+use crate::market::{self, Today};
 use crate::qr::{self, Grid};
 use crate::steep::Phase;
-use crate::tea::{Blend, MOODS, MOST_IN_A_MOOD, Mood};
+use crate::tea::{BLENDS, Blend, LISTED};
 use cmf_wp2_app::lv::*;
-use cmf_wp2_app::stock;
+use cmf_wp2_app::{Event, stock};
 use cmf_wp2_ui::Rgb;
 
-/// The countdown: the largest stock font.
+/// The countdown and the answer: the largest stock font.
 pub const FONT_CLOCK: u8 = 1;
 /// Second lines: a tea's minutes, the water, what is left to a free drink.
 pub const FONT_SMALL: u8 = 2;
@@ -28,6 +32,12 @@ pub const FONTS: [(u8, StockFont); 3] = [(stock::FONT, stock::SYSTEM_FONT), (FON
 /// LVGL 8.3 `LV_EVENT_CLICKED`.
 pub const CLICKED: i16 = 7;
 const CENTERED: i32 = 2; // LV_TEXT_ALIGN_CENTER
+
+/// The pages, left to right.
+const CARD: usize = 0;
+pub const TIMER: usize = 1;
+const MARKET: usize = 2;
+const PARTS: usize = 3;
 
 const SAGE: Rgb = Rgb(125, 152, 142);
 /// The type on the sage card.
@@ -46,7 +56,8 @@ pub const CODE_PIXELS: usize = CODE_SIDE * CODE_SIDE;
 const PAPER: i32 = (qr::SIDE as i32 + 4) * MODULE as i32;
 
 /// The member card from the top: the mark, the name, the tier, the code on its paper, the leaves, what is left.
-pub const MARK_SIDE: i32 = 56;
+#[cfg(test)]
+const MARK_SIDE: i32 = 56;
 const MARK_Y: i16 = 22;
 const NAME_Y: i16 = 82;
 const STATUS_Y: i16 = 120;
@@ -54,34 +65,61 @@ const PAPER_Y: i16 = 156;
 const LEAVES_Y: i16 = 322;
 const TO_GO_Y: i16 = 362;
 
-const RING: i32 = 240;
+/// A going steep from the top: the mood in its pill, the tea, the water, the ring, the button.
+const MOOD_Y: i16 = 28;
+const MOOD_W: i32 = 164;
+const MOOD_H: i32 = 36;
+const TEA_Y: i16 = 68;
+const WATER_Y: i16 = 100;
+const RING: i32 = 220;
+const RING_DOWN: i16 = 20;
 const BUTTON_W: i32 = 190;
 const BUTTON_H: i32 = 64;
-/// A tea's row: its name over its minutes.
+const BUTTON_UP: i32 = 24;
+
+/// The timer above the tea list: the tea last steeped, a smaller ring, its button. The first row shows under it.
+const TOP_PAD: i32 = 36;
+const TOP_H: i32 = 320;
+const TOP_RING: i32 = 200;
+const TOP_RING_Y: i16 = 44;
+const TOP_BUTTON_W: i32 = 170;
+const TOP_BUTTON_H: i32 = 56;
+const TOP_BUTTON_Y: i16 = 256;
+/// A tea's row: its name over its mood and minutes, the mood's colour at its left end.
 const TEA_H: i32 = 104;
 const TEA_PAD: i32 = 30;
 
-/// What the timer shows: a tea waiting to start, or a steep with its seconds left.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Timer {
-    Waiting,
-    Going(Phase, u32),
+/// The market page from the top: the question, the answer in its pill, two lines about the market.
+const ASKED_Y: i16 = 70;
+const ANSWER_Y: i16 = 114;
+const ANSWER_W: i32 = 190;
+const ANSWER_H: i32 = 92;
+const FIRST_Y: i16 = 226;
+const SECOND_Y: i16 = 300;
+const SECOND_Y_AFTER_ONE_LINE: i16 = 274;
+
+/// What the timer page shows, with the parts a touch or a second changes.
+#[derive(Clone, Copy)]
+enum Steeper {
+    /// The list: a row a tea, in the order of [`LISTED`], under the button that starts the tea last steeped.
+    Teas { rows: [Obj; BLENDS.len()], start: Option<Obj> },
+    Going { ring: Obj, clock: Obj, button: Obj },
 }
 
-/// What is on the screen, with the parts a touch or a second changes.
-#[derive(Clone, Copy)]
-pub enum Shown {
-    /// The member row, then a row a mood.
-    Home([Obj; 1 + MOODS.len()]),
-    Card,
-    /// A row a tea of the mood.
-    Blends([Obj; MOST_IN_A_MOOD], usize),
-    Timer { ring: Obj, clock: Obj, button: Obj },
+/// What a touch means.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tap {
+    /// This tea of [`BLENDS`], on the list.
+    Tea(u8),
+    /// The timer's one button: start, stop, or put a finished steep away.
+    Button,
 }
 
 pub struct Screen {
-    root: Obj,
-    pub shown: Shown,
+    /// None on the page next to the watch face.
+    pager: Option<stock::HPager<PARTS>>,
+    parts: [Option<Obj>; PARTS],
+    steeper: Option<Steeper>,
 }
 
 fn fill(color: Rgb) -> i32 {
@@ -95,8 +133,8 @@ fn on(fill: Rgb) -> i32 {
 }
 
 /// A full screen that does not scroll.
-fn plain(b: &mut Batch) -> Result<Obj, LvError> {
-    let page = b.create(Class::Obj, ROOT)?;
+fn plain(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
+    let page = b.create(Class::Obj, parent)?;
     b.size(page, stock::SCREEN, stock::SCREEN)?;
     for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth, Prop::BgOpa] {
         b.style(page, p, 0, 0)?;
@@ -136,16 +174,6 @@ fn ring(b: &mut Batch, parent: Obj, side: i32, width: i32, color: Rgb, track: i3
     Ok(ring)
 }
 
-/// A stock row with its circle in `color`.
-fn row(b: &mut Batch, page: Obj, color: Rgb, letter: &str, name: &str, detail: &str) -> Result<Obj, LvError> {
-    let row = stock::row(b, page, letter, name, detail)?;
-    // the row's children follow it in handle order: circle, letter, name, detail
-    let (circle, initial) = (Obj(row.0 + 1), Obj(row.0 + 2));
-    b.style(circle, Prop::BgColor, 0, fill(color))?;
-    b.style(initial, Prop::TextColor, 0, on(color))?;
-    Ok(row)
-}
-
 fn minutes(blend: &Blend) -> Line {
     let (short, long) = blend.minutes;
     let line = Line::new().number(u32::from(short));
@@ -160,22 +188,54 @@ fn water(blend: &Blend) -> Line {
 }
 
 /// The ring of a steep: how much of its longest time has gone.
-fn gone(blend: &Blend, timer: Timer) -> i32 {
-    match timer {
-        Timer::Waiting => 0,
-        Timer::Going(Phase::Done, _) => 100,
-        Timer::Going(_, left) => {
-            let whole = blend.longest().max(1);
-            (whole.saturating_sub(left) * 100 / whole) as i32
-        }
+fn gone(blend: &Blend, phase: Phase, left: u32) -> i32 {
+    if phase == Phase::Done {
+        return 100;
     }
+    let whole = blend.longest().max(1);
+    (whole.saturating_sub(left) * 100 / whole) as i32
 }
 
-fn left(blend: &Blend, timer: Timer) -> u32 {
-    match timer {
-        Timer::Waiting => blend.longest(),
-        Timer::Going(_, left) => left,
+/// Centered lines `wide` px at most, wrapped into the `high` px they have.
+fn lines(b: &mut Batch, parent: Obj, at: (Align, i16), (wide, high): (i32, i32), font: u8, color: i32, text: &str) -> Result<Obj, LvError> {
+    let label = b.create(Class::Label, parent)?;
+    b.size(label, wide, high)?;
+    b.align(label, at.0, 0, at.1)?;
+    b.style(label, Prop::TextAlign, 0, CENTERED)?;
+    b.style(label, Prop::TextFont, 0, i32::from(font))?;
+    b.style(label, Prop::TextColor, 0, color)?;
+    b.long_mode(label, LongMode::Wrap)?;
+    b.text(label, text)?;
+    Ok(label)
+}
+
+/// A pill in `color` with `text` on it in `font`. It takes no touch until it is given events.
+fn pill(b: &mut Batch, parent: Obj, at: (Align, i16), (wide, high): (i32, i32), color: i32, ink: i32, font: u8, text: &str) -> Result<Obj, LvError> {
+    let pill = b.create(Class::Obj, parent)?;
+    b.size(pill, wide, high)?;
+    b.align(pill, at.0, 0, at.1)?;
+    for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth] {
+        b.style(pill, p, 0, 0)?;
     }
+    b.style(pill, Prop::Radius, 0, high / 2)?;
+    b.style(pill, Prop::BgColor, 0, color)?;
+    b.style(pill, Prop::BgOpa, 0, 255)?;
+    b.flags(pill, &[], &[Flag::Scrollable, Flag::Clickable])?;
+    let label = b.create(Class::Label, pill)?;
+    b.align(label, Align::Center, 0, 0)?;
+    b.style(label, Prop::TextFont, 0, i32::from(font))?;
+    b.style(label, Prop::TextColor, 0, ink)?;
+    b.text(label, text)?;
+    Ok(pill)
+}
+
+/// The timer's button: a pill in the mood's colour that sends its click.
+fn button(b: &mut Batch, parent: Obj, at: (Align, i16), size: (i32, i32), color: Rgb, text: &str) -> Result<Obj, LvError> {
+    let button = pill(b, parent, at, size, fill(color), on(color), stock::FONT, text)?;
+    b.style(button, Prop::BgColor, stock::PRESSED, fill(color.scale(820)))?;
+    b.flags(button, &[Flag::Clickable], &[])?;
+    b.events(button, &[Ev::Clicked])?;
+    Ok(button)
 }
 
 /// Paints the code's modules into `pixels`, [`CODE_SIDE`] a side, black on white.
@@ -187,56 +247,47 @@ pub fn code(grid: &Grid, pixels: &mut [u16; CODE_PIXELS]) {
 }
 
 impl Screen {
-    /// The member card first, then the moods. `send` takes each finished part to the watch.
-    pub fn home(b: &mut Batch, before: Option<Screen>, card: Option<&Card>, send: &mut impl FnMut(&mut Batch) -> Result<(), LvError>) -> Result<Screen, LvError> {
-        Screen::leave(b, before)?;
-        let (page, _) = stock::page(b)?;
-        stock::title(b, page, "Moody Teas")?;
-        let leaves = card.and_then(|card| card.leaves).map_or(Line::new(), |n| Line::new().number(n));
-        let mut rows = [row(b, page, SAGE, "M", "Member card", leaves.as_str())?; 1 + MOODS.len()];
-        send(b)?;
-        for (index, mood) in MOODS.iter().enumerate() {
-            rows[1 + index] = row(b, page, mood.fill(), &mood.name()[..1], mood.name(), "")?;
-            send(b)?;
-        }
-        Ok(Screen { root: page, shown: Shown::Home(rows) })
+    /// The three pages, still empty.
+    pub fn pages(b: &mut Batch) -> Result<Screen, LvError> {
+        Ok(Screen { pager: Some(stock::hpager::<PARTS>(b, PARTS)?), parts: [None; PARTS], steeper: None })
     }
 
-    /// The teas of a mood, each with its minutes.
-    pub fn blends(b: &mut Batch, before: Option<Screen>, mood: Mood, send: &mut impl FnMut(&mut Batch) -> Result<(), LvError>) -> Result<Screen, LvError> {
-        Screen::leave(b, before)?;
-        let (page, _) = stock::page(b)?;
-        stock::title(b, page, mood.name())?;
-        send(b)?;
-        let mut rows = [page; MOST_IN_A_MOOD];
-        let mut count = 0;
-        for (_, blend) in mood.blends().take(MOST_IN_A_MOOD) {
-            let row = stock::card(b, page, TEA_H)?;
-            for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight] {
-                b.style(row, p, 0, 0)?;
+    /// For the page next to the watch face: one part at a time.
+    pub fn single() -> Screen {
+        Screen { pager: None, parts: [None; PARTS], steeper: None }
+    }
+
+    /// Makes room for `part`: what it showed goes, and without pages every other part goes too. Gives where it is
+    /// built.
+    fn room(&mut self, b: &mut Batch, part: usize) -> Result<Obj, LvError> {
+        for other in 0..PARTS {
+            if other != part && self.pager.is_some() {
+                continue;
             }
-            b.style(row, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
-            b.events(row, &[Ev::Clicked])?;
-            let wide = stock::ROW_W - 2 * TEA_PAD;
-            let name = line(b, row, (Align::TopMid, 14), wide, stock::FONT, stock::WHITE, blend.name)?;
-            let time = line(b, row, (Align::BottomMid, -12), wide, FONT_SMALL, stock::GREY, minutes(blend).as_str())?;
-            // a touch on the text is a touch on the row
-            b.flags(name, &[], &[Flag::Clickable])?;
-            b.flags(time, &[], &[Flag::Clickable])?;
-            rows[count] = row;
-            count += 1;
-            send(b)?;
+            if let Some(old) = self.parts[other].take() {
+                if other == TIMER {
+                    self.steeper = None;
+                }
+                b.del(old)?;
+            }
         }
-        Ok(Screen { root: page, shown: Shown::Blends(rows, count) })
+        Ok(self.pager.map_or(ROOT, |pager| pager.pages[part]))
     }
 
     /// The member card, in the brand's sage or in gold for a gold card: the mark, the name (a gold member's picked
     /// title), the tier, the code to scan as small as it stays easy to read, the leaves, and a ring that fills
     /// toward the next free drink once the phone has said how many leaves one takes. `pixels` holds the code's
-    /// picture (see [`code`]), `mark` the brand's mark with its side.
-    pub fn card(b: &mut Batch, before: Option<Screen>, card: &Card, pixels: Option<&'static [u16]>, mark: Option<(&'static [u16], u16)>) -> Result<Screen, LvError> {
-        Screen::leave(b, before)?;
-        let page = plain(b)?;
+    /// picture (see [`code`]), `mark` the brand's mark with its side. Without a card: nobody is signed in on the
+    /// phone yet.
+    pub fn card(&mut self, b: &mut Batch, card: Option<&Card>, pixels: Option<&'static [u16]>, mark: Option<(&'static [u16], u16)>) -> Result<(), LvError> {
+        let parent = self.room(b, CARD)?;
+        let page = plain(b, parent)?;
+        self.parts[CARD] = Some(page);
+        let Some(card) = card else {
+            line(b, page, (Align::Center, -34), 360, stock::FONT, stock::WHITE, "Moody Teas")?;
+            line(b, page, (Align::Center, 22), 360, FONT_SMALL, stock::GREY, "Sign in on your phone")?;
+            return Ok(());
+        };
         let (paint, ink) = if card.gold { (GOLD, GOLD_INK) } else { (SAGE, SAGE_INK) };
         b.style(page, Prop::BgColor, 0, fill(paint))?;
         b.style(page, Prop::BgOpa, 0, 255)?;
@@ -278,79 +329,168 @@ impl Screen {
         if let Some(to_go) = card.leaves_to_go() {
             line(b, page, (Align::TopMid, TO_GO_Y), 230, FONT_SMALL, fill(ink), Line::new().number(to_go).text(" to a free drink").as_str())?;
         }
-        Ok(Screen { root: page, shown: Shown::Card })
+        Ok(())
     }
 
-    /// Nobody is signed in on the phone yet.
-    pub fn nobody(b: &mut Batch, before: Option<Screen>) -> Result<Screen, LvError> {
-        Screen::leave(b, before)?;
-        let page = plain(b)?;
-        line(b, page, (Align::Center, -34), 360, stock::FONT, stock::WHITE, "Moody Teas")?;
-        line(b, page, (Align::Center, 22), 360, FONT_SMALL, stock::GREY, "Sign in on your phone")?;
-        Ok(Screen { root: page, shown: Shown::Card })
-    }
-
-    /// A tea and its steep: the ring and the button in the mood's colour.
-    pub fn timer(b: &mut Batch, before: Option<Screen>, blend: &Blend, timer: Timer) -> Result<Screen, LvError> {
-        Screen::leave(b, before)?;
-        let page = plain(b)?;
-        let color = blend.mood.fill();
-        let (word, action) = match timer {
-            Timer::Waiting => (minutes(blend), "Start"),
-            Timer::Going(Phase::Steeping, _) => (Line::new().text("Steeping"), "Stop"),
-            Timer::Going(Phase::Ready, _) => (Line::new().text("Ready"), "Stop"),
-            Timer::Going(Phase::Done, _) => (Line::new().text("Done"), "Again"),
+    /// The timer with no steep going: the tea last steeped with a button to start it again, and under it every tea
+    /// by name, each with its mood and minutes. A touch on a tea starts its steep. `send` takes each finished part
+    /// to the watch.
+    pub fn teas(&mut self, b: &mut Batch, picked: Option<u8>, send: &mut impl FnMut(&mut Batch) -> Result<(), LvError>) -> Result<(), LvError> {
+        let parent = self.room(b, TIMER)?;
+        // the stock list page, in a page of the pager
+        let page = b.create(Class::Obj, parent)?;
+        self.parts[TIMER] = Some(page);
+        b.size(page, stock::SCREEN, stock::SCREEN)?;
+        for p in [Prop::PadLeft, Prop::PadRight, Prop::BorderWidth, Prop::Radius, Prop::BgOpa] {
+            b.style(page, p, 0, 0)?;
+        }
+        b.style(page, Prop::PadTop, 0, TOP_PAD)?;
+        b.style(page, Prop::PadBottom, 0, stock::SCREEN - stock::TITLE_Y - stock::ROW_H)?;
+        b.style(page, Prop::PadRow, 0, stock::ROW_GAP)?;
+        b.flex(page, Flow::Column, FlexAlign::Start, FlexAlign::Center, FlexAlign::Start)?;
+        b.scroll_bar(page)?;
+        b.knob(page)?;
+        let top = b.create(Class::Obj, page)?;
+        b.size(top, stock::ROW_W, TOP_H)?;
+        for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth, Prop::BgOpa] {
+            b.style(top, p, 0, 0)?;
+        }
+        b.flags(top, &[], &[Flag::Scrollable])?;
+        let tea = picked.and_then(|blend| BLENDS.get(usize::from(blend)));
+        line(b, top, (Align::TopMid, 6), 250, FONT_SMALL, stock::WHITE, tea.map_or("Steep timer", |tea| tea.name))?;
+        let round = ring(b, top, TOP_RING, 10, tea.map_or(Rgb(0x21, 0x24, 0x21), |tea| tea.mood.fill()), TRACK, 0)?;
+        b.align(round, Align::TopMid, 0, TOP_RING_Y)?;
+        let clock = b.create(Class::Label, round)?;
+        b.align(clock, Align::Center, 0, -12)?;
+        b.style(clock, Prop::TextFont, 0, i32::from(FONT_CLOCK))?;
+        b.text(clock, Line::new().clock(tea.map_or(0, Blend::longest)).as_str())?;
+        let word = tea.map_or(Line::new().text("Pick a tea"), minutes);
+        line(b, round, (Align::Center, 36), 150, FONT_SMALL, stock::GREY, word.as_str())?;
+        let start = match tea {
+            Some(tea) => Some(button(b, top, (Align::TopMid, TOP_BUTTON_Y), (TOP_BUTTON_W, TOP_BUTTON_H), tea.mood.fill(), "Start")?),
+            None => None,
         };
-        line(b, page, (Align::TopMid, 44), 250, FONT_SMALL, stock::WHITE, blend.name)?;
-        line(b, page, (Align::TopMid, 76), 300, FONT_SMALL, stock::GREY, water(blend).as_str())?;
-        let ring = ring(b, page, RING, 12, color, TRACK, gone(blend, timer))?;
-        b.align(ring, Align::Center, 0, 6)?;
+        send(b)?;
+        let mut rows = [page; BLENDS.len()];
+        for (row, &blend) in rows.iter_mut().zip(&LISTED) {
+            let tea = &BLENDS[usize::from(blend)];
+            *row = stock::card(b, page, TEA_H)?;
+            for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight] {
+                b.style(*row, p, 0, 0)?;
+            }
+            b.style(*row, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
+            b.events(*row, &[Ev::Clicked])?;
+            let mood = b.create(Class::Obj, *row)?;
+            b.size(mood, 8, 56)?;
+            b.align(mood, Align::LeftMid, 24, 0)?;
+            b.style(mood, Prop::BorderWidth, 0, 0)?;
+            b.style(mood, Prop::Radius, 0, 4)?;
+            b.style(mood, Prop::BgColor, 0, fill(tea.mood.fill()))?;
+            b.style(mood, Prop::BgOpa, 0, 255)?;
+            let wide = stock::ROW_W - 2 * TEA_PAD;
+            let name = line(b, *row, (Align::TopMid, 14), wide, stock::FONT, stock::WHITE, tea.name)?;
+            let about = Line::new().text(tea.mood.name()).text(", ").text(minutes(tea).as_str());
+            let time = line(b, *row, (Align::BottomMid, -12), wide, FONT_SMALL, stock::GREY, about.as_str())?;
+            // a touch on what is in the row is a touch on the row
+            for inside in [mood, name, time] {
+                b.flags(inside, &[], &[Flag::Clickable, Flag::Scrollable])?;
+            }
+            send(b)?;
+        }
+        self.steeper = Some(Steeper::Teas { rows, start });
+        Ok(())
+    }
+
+    /// A steep that is going or done: the mood in its colour, the tea, the water, and the ring and the button in the
+    /// mood's colour.
+    pub fn going(&mut self, b: &mut Batch, blend: &Blend, phase: Phase, left: u32) -> Result<(), LvError> {
+        let parent = self.room(b, TIMER)?;
+        let page = plain(b, parent)?;
+        self.parts[TIMER] = Some(page);
+        let color = blend.mood.fill();
+        let (word, action) = match phase {
+            Phase::Steeping => ("Steeping", "Stop"),
+            Phase::Ready => ("Ready", "Stop"),
+            Phase::Done => ("Done", "OK"),
+        };
+        pill(b, page, (Align::TopMid, MOOD_Y), (MOOD_W, MOOD_H), fill(color), on(color), FONT_SMALL, blend.mood.name())?;
+        line(b, page, (Align::TopMid, TEA_Y), 270, FONT_SMALL, stock::WHITE, blend.name)?;
+        line(b, page, (Align::TopMid, WATER_Y), 300, FONT_SMALL, stock::GREY, water(blend).as_str())?;
+        let ring = ring(b, page, RING, 12, color, TRACK, gone(blend, phase, left))?;
+        b.align(ring, Align::Center, 0, RING_DOWN)?;
         let clock = b.create(Class::Label, ring)?;
         b.align(clock, Align::Center, 0, -12)?;
         b.style(clock, Prop::TextFont, 0, i32::from(FONT_CLOCK))?;
-        b.text(clock, Line::new().clock(left(blend, timer)).as_str())?;
-        let said = line(b, ring, (Align::Center, 38), 170, FONT_SMALL, stock::WHITE, word.as_str())?;
-        b.flags(said, &[], &[Flag::Clickable])?;
-        let button = b.create(Class::Obj, page)?;
-        b.size(button, BUTTON_W, BUTTON_H)?;
-        b.align(button, Align::BottomMid, 0, -30)?;
-        b.style(button, Prop::Radius, 0, BUTTON_H / 2)?;
-        b.style(button, Prop::BgColor, 0, fill(color))?;
-        b.style(button, Prop::BgOpa, 0, 255)?;
-        b.style(button, Prop::BgColor, stock::PRESSED, fill(color.scale(820)))?;
-        b.style(button, Prop::BorderWidth, 0, 0)?;
-        b.flags(button, &[Flag::Clickable], &[Flag::Scrollable])?;
-        b.events(button, &[Ev::Clicked])?;
-        let label = b.create(Class::Label, button)?;
-        b.align(label, Align::Center, 0, 0)?;
-        b.style(label, Prop::TextColor, 0, on(color))?;
-        b.text(label, action)?;
-        Ok(Screen { root: page, shown: Shown::Timer { ring, clock, button } })
+        b.text(clock, Line::new().clock(left).as_str())?;
+        line(b, ring, (Align::Center, 38), 170, FONT_SMALL, stock::WHITE, word)?;
+        let button = button(b, page, (Align::BottomMid, -(BUTTON_UP as i16)), (BUTTON_W, BUTTON_H), color, action)?;
+        self.steeper = Some(Steeper::Going { ring, clock, button });
+        Ok(())
     }
 
     /// A second of a steep went by: the clock and the ring.
-    pub fn second(&self, b: &mut Batch, blend: &Blend, timer: Timer) -> Result<(), LvError> {
-        let Shown::Timer { ring, clock, .. } = self.shown else { return Ok(()) };
-        b.text(clock, Line::new().clock(left(blend, timer)).as_str())?;
-        b.value(ring, gone(blend, timer), false)
+    pub fn second(&self, b: &mut Batch, blend: &Blend, phase: Phase, left: u32) -> Result<(), LvError> {
+        let Some(Steeper::Going { ring, clock, .. }) = self.steeper else { return Ok(()) };
+        b.text(clock, Line::new().clock(left).as_str())?;
+        b.value(ring, gone(blend, phase, left), false)
     }
 
-    fn leave(b: &mut Batch, before: Option<Screen>) -> Result<(), LvError> {
-        before.map_or(Ok(()), |screen| b.del(screen.root))
+    /// Whether Moody Teas is at a market today: yes with the market and its hours, no with the next one, or that
+    /// the phone has to say first.
+    pub fn market(&mut self, b: &mut Batch, today: Today) -> Result<(), LvError> {
+        let parent = self.room(b, MARKET)?;
+        let page = plain(b, parent)?;
+        self.parts[MARKET] = Some(page);
+        if today == Today::Unknown {
+            line(b, page, (Align::Center, -34), 360, stock::FONT, stock::WHITE, "Markets")?;
+            line(b, page, (Align::Center, 22), 380, FONT_SMALL, stock::GREY, "Open Moody Teas on your phone")?;
+            return Ok(());
+        }
+        line(b, page, (Align::TopMid, ASKED_Y), 300, FONT_SMALL, stock::GREY, "At a market today?")?;
+        let answer = (Align::TopMid, ANSWER_Y);
+        match today {
+            Today::Yes(stop) => {
+                pill(b, page, answer, (ANSWER_W, ANSWER_H), fill(SAGE), fill(SAGE_INK), FONT_CLOCK, "Yes")?;
+                lines(b, page, (Align::TopMid, FIRST_Y), (330, 64), FONT_SMALL, stock::WHITE, stop.name.as_str())?;
+                if let Some(hours) = market::hours(stop) {
+                    line(b, page, (Align::TopMid, SECOND_Y), 340, stock::FONT, stock::WHITE, hours.as_str())?;
+                }
+            }
+            Today::No(next) => {
+                pill(b, page, answer, (ANSWER_W, ANSWER_H), stock::ROW_BG, stock::WHITE, FONT_CLOCK, "No")?;
+                if let Some(stop) = next {
+                    let when = Line::new().text("Next: ").text(market::when(stop.day).as_str());
+                    line(b, page, (Align::TopMid, FIRST_Y), 340, stock::FONT, stock::WHITE, when.as_str())?;
+                    lines(b, page, (Align::TopMid, SECOND_Y_AFTER_ONE_LINE), (330, 64), FONT_SMALL, stock::GREY, stop.name.as_str())?;
+                }
+            }
+            Today::Unknown => {}
+        }
+        Ok(())
     }
 
-    /// The row a click on `handle` means.
-    pub fn row(&self, handle: i16) -> Option<usize> {
-        let rows: &[Obj] = match &self.shown {
-            Shown::Home(rows) => rows,
-            Shown::Blends(rows, count) => &rows[..*count],
-            _ => return None,
-        };
-        rows.iter().position(|row| i32::from(row.0) == i32::from(handle))
+    /// What a click on the part with this handle means.
+    pub fn tap(&self, handle: i16) -> Option<Tap> {
+        let is = |obj: Obj| i32::from(obj.0) == i32::from(handle);
+        match self.steeper? {
+            Steeper::Teas { start, .. } if start.is_some_and(is) => Some(Tap::Button),
+            Steeper::Teas { rows, .. } => rows.iter().position(|&row| is(row)).map(|place| Tap::Tea(LISTED[place])),
+            Steeper::Going { button, .. } => is(button).then_some(Tap::Button),
+        }
     }
 
-    pub fn button(&self, handle: i16) -> bool {
-        matches!(self.shown, Shown::Timer { button, .. } if i32::from(button.0) == i32::from(handle))
+    /// For every event: the page the swiping settled on, if this says so.
+    pub fn settled(&mut self, event: &Event) -> Option<usize> {
+        self.pager.as_mut()?.event(event)
+    }
+
+    /// Brings `page` up: gliding, or at once.
+    pub fn show(&mut self, b: &mut Batch, page: usize, glide: bool) -> Result<(), LvError> {
+        match &mut self.pager {
+            Some(pager) if glide => pager.go(b, page),
+            Some(pager) => pager.jump(b, page),
+            None => Ok(()),
+        }
     }
 }
 
@@ -359,7 +499,7 @@ mod tests {
     extern crate std;
     use super::*;
     use crate::card::tests::test;
-    use crate::tea::BLENDS;
+    use crate::tea::MOODS;
     use std::boxed::Box;
     use wp2_core::lvcmd::{self, Table};
 
@@ -397,37 +537,60 @@ mod tests {
     }
 
     #[test]
-    fn every_screen_is_one_the_loader_takes_and_each_follows_any_other() {
+    fn every_part_is_one_the_loader_takes_and_each_follows_any_other() {
         let (mut b, mut watch) = Watch::started();
         let jordan = test(Some(245), Some(100), "Jordan");
         static PIXELS: [u16; CODE_PIXELS] = [0; CODE_PIXELS];
-        let mut screen = None;
-        for round in 0..3 {
-            let send = &mut |b: &mut Batch| watch.take(b);
-            let home = Screen::home(&mut b, screen.take(), (round > 0).then_some(&jordan), send).unwrap();
-            assert_eq!(home.row(match home.shown { Shown::Home(rows) => rows[3].0 as i16, _ => 0 }), Some(3));
-            let mut shown = Some(home);
-            for mood in MOODS {
-                let blends = Screen::blends(&mut b, shown.take(), mood, send).unwrap();
-                assert!(matches!(blends.shown, Shown::Blends(_, count) if count == mood.blends().count().min(MOST_IN_A_MOOD)));
-                shown = Some(blends);
-            }
-            for timer in [Timer::Waiting, Timer::Going(Phase::Steeping, 100), Timer::Going(Phase::Ready, 40), Timer::Going(Phase::Done, 0)] {
-                let steep = Screen::timer(&mut b, shown.take(), &BLENDS[0], timer).unwrap();
+        static MARK: [u16; (MARK_SIDE * MARK_SIDE) as usize] = [0; (MARK_SIDE * MARK_SIDE) as usize];
+        let markets = crate::market::tests::sent();
+        let from = crate::market::tests::day(2026, 12, 18);
+        for paged in [true, false] {
+            let mut screen = if paged { Screen::pages(&mut b).unwrap() } else { Screen::single() };
+            for round in 0..3 {
+                let send = &mut |b: &mut Batch| watch.take(b);
+                let gold = crate::card::tests::member(245, 100, "Tea Princess", "Legend", round == 1);
+                screen.card(&mut b, Some(&gold), Some(&PIXELS), Some((&MARK, MARK_SIDE as u16))).unwrap();
                 send(&mut b).unwrap();
-                steep.second(&mut b, &BLENDS[0], timer).unwrap();
+                screen.card(&mut b, Some(&jordan), None, None).unwrap();
                 send(&mut b).unwrap();
-                shown = Some(steep);
+                screen.card(&mut b, None, None, None).unwrap();
+                send(&mut b).unwrap();
+                for picked in [None, Some(4), Some(200)] {
+                    screen.teas(&mut b, picked, send).unwrap();
+                    send(&mut b).unwrap();
+                    let Some(Steeper::Teas { rows, start }) = screen.steeper else { panic!() };
+                    assert_eq!(start.is_some(), picked == Some(4));
+                    assert_eq!(screen.tap(rows[0].0 as i16), Some(Tap::Tea(18)), "AmmuniTea is first by name");
+                    assert_eq!(screen.tap(rows[22].0 as i16), Some(Tap::Tea(5)));
+                    assert_eq!(start.and_then(|start| screen.tap(start.0 as i16)), start.map(|_| Tap::Button));
+                    assert_eq!(screen.tap(0), None);
+                }
+                for (phase, left) in [(Phase::Steeping, 100), (Phase::Ready, 40), (Phase::Done, 0)] {
+                    screen.going(&mut b, &BLENDS[4], phase, left).unwrap();
+                    send(&mut b).unwrap();
+                    screen.second(&mut b, &BLENDS[4], phase, left).unwrap();
+                    send(&mut b).unwrap();
+                    let Some(Steeper::Going { ring, button, .. }) = screen.steeper else { panic!() };
+                    assert_eq!((screen.tap(button.0 as i16), screen.tap(ring.0 as i16)), (Some(Tap::Button), None));
+                }
+                for day in [from - 1, from, from + 2, from + 3] {
+                    screen.market(&mut b, markets.today(day)).unwrap();
+                    send(&mut b).unwrap();
+                }
+                for (page, glide) in [(TIMER, true), (MARKET, false), (CARD, false)] {
+                    screen.show(&mut b, page, glide).unwrap();
+                    send(&mut b).unwrap();
+                }
+                // with pages every part stays; without, the last one built is alone
+                assert_eq!(screen.parts.iter().flatten().count(), if paged { PARTS } else { 1 });
+                assert_eq!(screen.steeper.is_some(), paged);
             }
-            static MARK: [u16; (MARK_SIDE * MARK_SIDE) as usize] = [0; (MARK_SIDE * MARK_SIDE) as usize];
-            let gold = crate::card::tests::member(245, 100, "Tea Princess", "Legend", round == 1);
-            let card = Screen::card(&mut b, shown.take(), &gold, Some(&PIXELS), Some((&MARK, MARK_SIDE as u16))).unwrap();
-            send(&mut b).unwrap();
-            let card = Screen::card(&mut b, Some(card), &jordan, None, None).unwrap();
-            send(&mut b).unwrap();
-            let nobody = Screen::nobody(&mut b, Some(card)).unwrap();
-            send(&mut b).unwrap();
-            screen = Some(nobody);
+            // room for the next way of showing: the pager goes with all its pages
+            match screen.pager {
+                Some(pager) => b.del(pager.obj).unwrap(),
+                None => b.del(screen.parts[MARKET].unwrap()).unwrap(),
+            }
+            watch.take(&mut b).unwrap();
         }
         std::println!("largest batch {} B of {BUF}", watch.most);
     }
@@ -436,11 +599,10 @@ mod tests {
     fn the_ring_fills_as_the_steep_goes() {
         let tea = &BLENDS[0];
         let whole = tea.longest();
-        assert_eq!(gone(tea, Timer::Waiting), 0);
-        assert_eq!(gone(tea, Timer::Going(Phase::Steeping, whole)), 0);
-        assert_eq!(gone(tea, Timer::Going(Phase::Steeping, whole / 2)), 50);
-        assert_eq!(gone(tea, Timer::Going(Phase::Done, 0)), 100);
-        assert_eq!(left(tea, Timer::Waiting), whole);
+        assert_eq!(gone(tea, Phase::Steeping, whole), 0);
+        assert_eq!(gone(tea, Phase::Steeping, whole / 2), 50);
+        assert_eq!(gone(tea, Phase::Ready, 1), 99);
+        assert_eq!(gone(tea, Phase::Done, 0), 100);
     }
 
     #[test]
@@ -462,20 +624,33 @@ mod tests {
     fn what_is_written_fits_where_it_goes() {
         // widths in the stock fonts are the watch's to say; these keep the longest words inside the lines' room
         assert!(BLENDS.iter().all(|blend| blend.name.len() <= 24), "a tea's name on its row");
-        assert!(MOODS.iter().all(|mood| mood.name().len() <= 10), "a mood beside its circle");
+        assert!(MOODS.iter().all(|mood| mood.name().len() <= 10), "a mood in its pill");
         // the round screen at the lines' heights: half its width there, less a margin
         fn half(top: i32, bottom: i32) -> i32 {
             let far = (top - 233).abs().max((bottom - 233).abs());
             ((233 * 233 - far * far).max(0) as f64).sqrt() as i32 - 6
         }
-        assert!(250 / 2 <= half(44, 74) && 300 / 2 <= half(76, 106), "the timer's tea and water");
         let line = |y: i16, high: i32| half(i32::from(y), i32::from(y) + high);
         assert!(MARK_SIDE / 2 <= line(MARK_Y, MARK_SIDE) && 270 / 2 <= line(NAME_Y, 40) && 300 / 2 <= line(STATUS_Y, 30), "the card's top");
         assert!(270 / 2 <= line(LEAVES_Y, 40) && 230 / 2 <= line(TO_GO_Y, 30), "the card's leaves");
         let paper = i32::from(PAPER_Y);
         assert!(i32::from(STATUS_Y) + 30 <= paper && paper + PAPER <= i32::from(LEAVES_Y), "the code between the tier and the leaves");
         assert!(i32::from(MARK_Y) + MARK_SIDE <= i32::from(NAME_Y) + 4 && i32::from(LEAVES_Y) + 40 <= i32::from(TO_GO_Y) + 2, "nothing over another");
-        assert!(BUTTON_W / 2 <= half(466 - 30 - BUTTON_H, 466 - 30), "the button");
-        assert!(233 + 6 + RING / 2 < 466 - 30 - BUTTON_H, "the button under the ring");
+        // a going steep
+        assert!(MOOD_W / 2 <= line(MOOD_Y, MOOD_H) && 270 / 2 <= line(TEA_Y, 30) && 300 / 2 <= line(WATER_Y, 30), "the mood, the tea and the water");
+        let ring_top = 233 + i32::from(RING_DOWN) - RING / 2;
+        assert!(i32::from(MOOD_Y) + MOOD_H <= i32::from(TEA_Y) && i32::from(TEA_Y) + 30 <= i32::from(WATER_Y) + 2 && i32::from(WATER_Y) + 30 <= ring_top, "nothing over another");
+        assert!(BUTTON_W / 2 <= half(466 - BUTTON_UP - BUTTON_H, 466 - BUTTON_UP), "the button");
+        assert!(ring_top + RING < 466 - BUTTON_UP - BUTTON_H, "the button under the ring");
+        // the timer over the list
+        let top = |y: i16, high: i32| half(TOP_PAD + i32::from(y), TOP_PAD + i32::from(y) + high);
+        assert!(250 / 2 <= top(6, 30) && TOP_BUTTON_W / 2 <= top(TOP_BUTTON_Y, TOP_BUTTON_H), "the tea and the button");
+        assert!(36 <= i32::from(TOP_RING_Y) && i32::from(TOP_RING_Y) + TOP_RING <= i32::from(TOP_BUTTON_Y) && i32::from(TOP_BUTTON_Y) + TOP_BUTTON_H <= TOP_H, "nothing over another");
+        assert!(TOP_PAD + TOP_H + stock::ROW_GAP + 54 <= 466, "the first tea's name shows under the timer");
+        // the market
+        assert!(300 / 2 <= line(ASKED_Y, 30) && ANSWER_W / 2 <= line(ANSWER_Y, ANSWER_H), "the question and the answer");
+        assert!(330 / 2 <= line(FIRST_Y, 64) && 340 / 2 <= line(SECOND_Y, 40) && 330 / 2 <= line(SECOND_Y_AFTER_ONE_LINE, 64), "the market's lines");
+        assert!(i32::from(ASKED_Y) + 30 <= i32::from(ANSWER_Y) && i32::from(ANSWER_Y) + ANSWER_H <= i32::from(FIRST_Y), "nothing over another");
+        assert!(i32::from(FIRST_Y) + 64 <= i32::from(SECOND_Y) && i32::from(FIRST_Y) + 40 <= i32::from(SECOND_Y_AFTER_ONE_LINE), "nor the lines");
     }
 }

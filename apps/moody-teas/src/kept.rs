@@ -1,23 +1,33 @@
-//! What the app keeps between runs: the card, a steep that is going, and what the face card last said.
+//! What the app keeps between runs: the card, the market days, a steep that is going, the tea last steeped, and
+//! what the face card last said.
 //!
-//! `MTC4` `blend:u8` `ends:u32` `tile:u32` and then the card as `Card::write` gives it, or nothing. `blend` is 255
-//! when no tea is steeping. `MTC3` is the same with a card without the status; the first version kept `MTC2` and a
-//! card without the goal.
+//! `MTC5` `blend:u8` `ends:u32` `tile:u32` `picked:u8` `markets_len:u8` `markets` and then the card as `Card::write`
+//! gives it, or nothing. `blend` is 255 when no tea is steeping, `picked` when none was steeped yet; `markets` is
+//! the block of `market.rs`, empty before the phone sent one. `MTC4` had neither `picked` nor the markets, `MTC3`
+//! also a card without the status; the first version kept `MTC2` and a card without the goal.
 
 use crate::card::{Card, WRITTEN};
+use crate::market::{self, Markets};
 use crate::steep::Steep;
+use crate::tea::BLENDS;
 
-const MAGIC: [u8; 4] = *b"MTC4";
+const MAGIC: [u8; 4] = *b"MTC5";
+const WITHOUT_MARKETS: [u8; 4] = *b"MTC4";
 const WITHOUT_STATUS: [u8; 4] = *b"MTC3";
 const FIRST_VERSION: [u8; 4] = *b"MTC2";
 const NO_BLEND: u8 = u8::MAX;
-const HEAD: usize = 4 + 1 + 4 + 4;
-pub const BLOB: usize = HEAD + WRITTEN;
+/// After the magic: the steep and the face card's mark, as every version since `MTC3` has them.
+const STEEP: usize = 1 + 4 + 4;
+const HEAD: usize = 4 + STEEP + 2;
+pub const BLOB: usize = HEAD + market::WRITTEN + WRITTEN;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Kept {
     pub card: Option<Card>,
+    pub markets: Option<Markets>,
     pub steep: Option<Steep>,
+    /// The tea last steeped: the timer offers it again.
+    pub picked: Option<u8>,
     /// `tile::Tile::mark` of the record on the face card, 0 before the first.
     pub tile: u32,
 }
@@ -28,27 +38,44 @@ impl Kept {
         out[..4].copy_from_slice(&MAGIC);
         out[4] = self.steep.map_or(NO_BLEND, |steep| steep.blend);
         out[5..9].copy_from_slice(&self.steep.map_or(0, |steep| steep.ends).to_le_bytes());
-        out[9..HEAD].copy_from_slice(&self.tile.to_le_bytes());
+        out[9..13].copy_from_slice(&self.tile.to_le_bytes());
+        out[13] = self.picked.unwrap_or(NO_BLEND);
+        let mut block = [0; market::WRITTEN];
+        let markets = self.markets.as_ref().map_or(&[][..], |markets| markets.write(&mut block));
+        out[14] = markets.len() as u8;
+        out[HEAD..HEAD + markets.len()].copy_from_slice(markets);
+        let at = HEAD + markets.len();
         let mut written = [0; WRITTEN];
         let card = self.card.as_ref().map_or(&[][..], |card| card.write(&mut written));
-        out[HEAD..HEAD + card.len()].copy_from_slice(card);
-        &out[..HEAD + card.len()]
+        out[at..at + card.len()].copy_from_slice(card);
+        &out[..at + card.len()]
     }
 
     /// Anything it cannot read is an empty start.
     pub fn load(blob: &[u8]) -> Kept {
-        if let Some(card) = blob.strip_prefix(&FIRST_VERSION) {
-            return Kept { card: Card::read_without_goal(card), ..Kept::default() };
+        Kept::read(blob).unwrap_or_default()
+    }
+
+    fn read(blob: &[u8]) -> Option<Kept> {
+        let (magic, rest) = blob.split_first_chunk::<4>()?;
+        if *magic == FIRST_VERSION {
+            return Some(Kept { card: Card::read_without_goal(rest), ..Kept::default() });
         }
-        let (rest, read): (_, fn(&[u8]) -> Option<Card>) = match (blob.strip_prefix(&MAGIC), blob.strip_prefix(&WITHOUT_STATUS)) {
-            (Some(rest), _) => (rest, Card::read_with_status),
-            (_, Some(rest)) => (rest, Card::read),
-            _ => return Kept::default(),
-        };
-        let Some((head, card)) = rest.split_at_checked(HEAD - 4) else { return Kept::default() };
+        let (head, rest) = rest.split_first_chunk::<STEEP>()?;
         let number = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
         let steep = (head[0] != NO_BLEND).then_some(Steep { blend: head[0], ends: number(1) });
-        Kept { card: read(card), steep, tile: number(5) }
+        let kept = Kept { steep, tile: number(5), ..Kept::default() };
+        match *magic {
+            MAGIC => {
+                let (&[picked, length], rest) = rest.split_first_chunk::<2>()?;
+                let (markets, card) = rest.split_at_checked(usize::from(length))?;
+                let picked = (usize::from(picked) < BLENDS.len()).then_some(picked);
+                Some(Kept { card: Card::read_with_status(card), markets: Markets::read(markets), picked, ..kept })
+            }
+            WITHOUT_MARKETS => Some(Kept { card: Card::read_with_status(rest), ..kept }),
+            WITHOUT_STATUS => Some(Kept { card: Card::read(rest), ..kept }),
+            _ => None,
+        }
     }
 }
 
@@ -56,35 +83,38 @@ impl Kept {
 mod tests {
     use super::*;
     use crate::card::tests::{member, test};
+    use crate::market::tests::sent;
 
     #[test]
     fn saved_and_loaded() {
         let mut blob = [0; BLOB];
-        let full = Kept { card: Some(test(Some(12), Some(100), &"a".repeat(48))), steep: Some(Steep { blend: 3, ends: 9 }), tile: 77 };
-        let plain = Kept { card: Some(test(None, None, "")), steep: None, tile: 0 };
-        let gold = Kept { card: Some(member(245, 100, "Tea Princess", "Legend", true)), steep: None, tile: 3 };
-        for kept in [full, plain, gold, Kept { tile: 5, ..Kept::default() }, Kept::default()] {
+        let full = Kept { card: Some(member(12, 100, &"a".repeat(48), &"b".repeat(24), true)), markets: Some(sent()), steep: Some(Steep { blend: 3, ends: 9 }), picked: Some(22), tile: 77 };
+        let plain = Kept { card: Some(test(None, None, "")), ..Kept::default() };
+        let nobody = Kept { markets: Some(sent()), picked: Some(0), tile: 5, ..Kept::default() };
+        for kept in [full, plain, nobody, Kept::default()] {
             assert_eq!(Kept::load(kept.save(&mut blob)), kept);
         }
     }
 
     #[test]
-    fn a_blob_without_the_status_still_loads() {
-        let old = [&b"MTC3"[..], &[3], &9u32.to_le_bytes(), &77u32.to_le_bytes(), b"0420123456789AB", &245u32.to_le_bytes(), &100u32.to_le_bytes(), b"Jordan"].concat();
-        let kept = Kept { card: Some(test(Some(245), Some(100), "Jordan")), steep: Some(Steep { blend: 3, ends: 9 }), tile: 77 };
-        assert_eq!(Kept::load(&old), kept);
-    }
-
-    #[test]
-    fn the_first_version_still_loads() {
-        let old = [&b"MTC2"[..], b"0420123456789AB", &245u32.to_le_bytes(), b"Jordan"].concat();
-        assert_eq!(Kept::load(&old), Kept { card: Some(test(Some(245), None, "Jordan")), ..Kept::default() });
+    fn the_blobs_of_the_versions_before_still_load() {
+        let steep = [&[3][..], &9u32.to_le_bytes(), &77u32.to_le_bytes()].concat();
+        let gold = member(245, 100, "Tea Princess", "Legend", true);
+        let without_markets = [&b"MTC4"[..], &steep, gold.write(&mut [0; WRITTEN])].concat();
+        let kept = Kept { card: Some(gold), steep: Some(Steep { blend: 3, ends: 9 }), tile: 77, ..Kept::default() };
+        assert_eq!(Kept::load(&without_markets), kept);
+        let without_status = [&b"MTC3"[..], &steep, b"0420123456789AB", &245u32.to_le_bytes(), &100u32.to_le_bytes(), b"Jordan"].concat();
+        assert_eq!(Kept::load(&without_status), Kept { card: Some(test(Some(245), Some(100), "Jordan")), ..kept });
+        let first = [&b"MTC2"[..], b"0420123456789AB", &245u32.to_le_bytes(), b"Jordan"].concat();
+        assert_eq!(Kept::load(&first), Kept { card: Some(test(Some(245), None, "Jordan")), ..Kept::default() });
     }
 
     #[test]
     fn nonsense_is_an_empty_start() {
-        for blob in [&b""[..], b"MTC3", b"MTC3\xFF\0\0\0\0\0\0\0\0junk", b"MTC2042", b"XXXX"] {
+        for blob in [&b""[..], b"MTC3", b"MTC5", b"MTC5\xFF\0\0\0\0\0\0\0\0\xFF\x09", b"MTC3\xFF\0\0\0\0\0\0\0\0junk", b"MTC2042", b"XXXX\xFF\0\0\0\0\0\0\0\0"] {
             assert_eq!(Kept::load(blob).card, None, "{blob:?}");
         }
+        let odd = Kept::load(b"MTC5\xFF\0\0\0\0\0\0\0\0\x63\0");
+        assert_eq!(odd, Kept::default(), "a tea that is not on the list");
     }
 }

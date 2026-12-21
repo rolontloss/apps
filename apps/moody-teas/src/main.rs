@@ -7,6 +7,8 @@ mod kept;
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod line;
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+mod market;
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod qr;
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod steep;
@@ -24,11 +26,11 @@ fn main() {}
 mod device {
     use crate::card;
     use crate::kept::{BLOB, Kept};
-    use crate::steep::{self, Phase, Steep};
-    use crate::tea::{BLENDS, MOODS, Mood};
-    use crate::tile::{self, Kind, TITLE, Tile};
+    use crate::market::Today;
     use crate::qr;
-    use crate::screen::{self, CLICKED, CODE_PIXELS, Screen, Timer};
+    use crate::screen::{self, CLICKED, CODE_PIXELS, Screen, TIMER, Tap};
+    use crate::steep::{self, Phase, Steep};
+    use crate::tile::{self, Kind, TITLE, Tile};
     use cmf_wp2_app::lv::{Batch, Lv, LvError};
     use cmf_wp2_app::{Api, BUTTON, Column, LV, MSG_MAX, PAGE, PAUSE, RESUME, WIDGET, stock};
     use cmf_wp2_ui::haptic::{ALERT, DOUBLE, Motor};
@@ -54,26 +56,18 @@ mod device {
     /// The picture of the member code that the card shows. The watch draws from these pixels in place.
     static mut CODE: [u16; CODE_PIXELS] = [0; CODE_PIXELS];
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum At {
-        /// The member card and the moods. Not on the page next to the face: that is the card alone.
-        Home,
-        Card,
-        Blends(Mood),
-        Timer(u8),
-    }
-
     struct App {
         api: &'static Api,
         lv: Lv,
         batch: Batch,
         kept: Kept,
-        /// Where the user is.
-        screen: At,
-        /// What the watch shows of it.
-        built: Option<Screen>,
+        /// What the watch shows: three pages to swipe through, or one part on the page next to the watch face.
+        screen: Screen,
+        /// One part at a time: on the page next to the watch face, and on a loader without pages.
+        single: bool,
         motor: Motor,
-        drawn: u32,
+        /// When the screen was last drawn or touched.
+        touched: u32,
         awake: bool,
         /// The phase of the going steep that was last drawn and buzzed.
         said: Option<Phase>,
@@ -83,6 +77,10 @@ mod device {
         shown: u32,
         alerts: u8,
         alerted: u32,
+        /// Off the screen: nothing is drawn until the app is back.
+        paused: bool,
+        /// The card changed while the app was off the screen.
+        stale: bool,
     }
 
     impl App {
@@ -95,54 +93,9 @@ mod device {
             self.api.save(self.kept.save(&mut [0; BLOB]));
         }
 
-        /// The first screen, and where the page next to the face always is: a going steep, else the card.
-        fn first(&self) -> At {
-            match self.kept.steep {
-                Some(steep) => At::Timer(steep.blend),
-                None if self.api.on_page() => At::Card,
-                None => At::Home,
-            }
-        }
-
-        fn timer(&self, blend: u8) -> Timer {
-            let now = self.clock();
-            self.kept.steep.filter(|steep| steep.blend == blend).map_or(Timer::Waiting, |steep| Timer::Going(steep.phase(now), steep.left(now)))
-        }
-
-        /// Builds the screen from the watch's own parts. Every drawing holds the screen on for a while.
-        fn draw(&mut self) {
-            let timer = match self.screen {
-                At::Timer(blend) => self.timer(blend),
-                _ => Timer::Waiting,
-            };
-            let (b, lv, before) = (&mut self.batch, self.lv, self.built.take());
-            let send = &mut |b: &mut Batch| b.submit(&lv);
-            let built = match self.screen {
-                At::Home => Screen::home(b, before, self.kept.card.as_ref(), send),
-                At::Card => match &self.kept.card {
-                    None => Screen::nobody(b, before),
-                    Some(card) => {
-                        // SAFETY: one thread, and the watch reads the pixels only when it draws after the submit below
-                        let pixels = qr::encode(&card.code).map(|grid| unsafe {
-                            let pixels = &mut *core::ptr::addr_of_mut!(CODE);
-                            screen::code(&grid, pixels);
-                            &pixels[..]
-                        });
-                        Screen::card(b, before, card, pixels, Some((bitmaps::MARK.px, bitmaps::MARK.w)))
-                    }
-                },
-                At::Blends(mood) => Screen::blends(b, before, mood, send),
-                At::Timer(blend) => {
-                    self.shown = match timer {
-                        Timer::Going(_, left) => left,
-                        Timer::Waiting => 0,
-                    };
-                    Screen::timer(b, before, &BLENDS[usize::from(blend) % BLENDS.len()], timer)
-                }
-            };
-            // a part the watch refused leaves what it took; the next drawing starts over
-            self.built = built.and_then(|built| self.batch.submit(&lv).map(|()| built)).ok();
-            self.drawn = self.api.now();
+        /// Holds the screen on for a while longer.
+        fn wake(&mut self) {
+            self.touched = self.api.now();
             self.awake = true;
             self.api.keep_screen_on(true);
         }
@@ -150,6 +103,63 @@ mod device {
         fn rest(&mut self) {
             self.awake = false;
             self.api.keep_screen_on(false);
+        }
+
+        // A part the watch refused leaves what it took: the next drawing of that part starts it over.
+
+        fn draw_card(&mut self) {
+            // SAFETY: one thread, and the watch reads the pixels only when it draws after the submit below
+            let pixels = self.kept.card.as_ref().and_then(|card| qr::encode(&card.code)).map(|grid| unsafe {
+                let pixels = &mut *core::ptr::addr_of_mut!(CODE);
+                screen::code(&grid, pixels);
+                &pixels[..]
+            });
+            let mark = Some((bitmaps::MARK.px, bitmaps::MARK.w));
+            let drawn = self.screen.card(&mut self.batch, self.kept.card.as_ref(), pixels, mark);
+            let _ = drawn.and_then(|()| self.batch.submit(&self.lv));
+            self.wake();
+        }
+
+        /// The timer's page: the going steep, else the teas. On the page next to the watch face there is no list:
+        /// the member card shows there when no tea is steeping.
+        fn draw_timer(&mut self) {
+            let (b, lv) = (&mut self.batch, self.lv);
+            let drawn: Result<(), LvError> = match self.kept.steep {
+                Some(steep) => {
+                    let now = self.api.time().map_or(self.api.now() / 1000, |time| steep::seconds(&time));
+                    self.shown = steep.left(now);
+                    self.screen.going(b, steep.tea(), steep.phase(now), self.shown)
+                }
+                None if self.single => return self.draw_card(),
+                None => self.screen.teas(b, self.kept.picked, &mut |b: &mut Batch| b.submit(&lv)),
+            };
+            let _ = drawn.and_then(|()| self.batch.submit(&self.lv));
+            self.wake();
+        }
+
+        fn draw_market(&mut self) {
+            if self.single {
+                return;
+            }
+            let today = self.kept.markets.as_ref().map_or(Today::Unknown, |markets| markets.today(self.clock() / 86_400));
+            let _ = self.screen.market(&mut self.batch, today).and_then(|()| self.batch.submit(&self.lv));
+        }
+
+        /// Everything, as the app opens: the card first, or the timer when a tea is steeping.
+        fn draw(&mut self) {
+            if self.single {
+                return self.draw_timer();
+            }
+            self.draw_card();
+            self.draw_timer();
+            self.draw_market();
+            if self.kept.steep.is_some() {
+                self.turn(TIMER, false);
+            }
+        }
+
+        fn turn(&mut self, page: usize, glide: bool) {
+            let _ = self.screen.show(&mut self.batch, page, glide).and_then(|()| self.batch.submit(&self.lv));
         }
 
         fn hello(&self) {
@@ -161,8 +171,8 @@ mod device {
             if self.kept.steep.is_some_and(|steep| steep.phase(self.clock()) != Phase::Done) {
                 return u32::MAX;
             }
-            let most = if self.kept.card.is_some() || self.screen != At::Card { AWAKE_MS } else { WAITING_MS };
-            most.saturating_sub(self.api.now().wrapping_sub(self.drawn))
+            let most = if self.kept.card.is_some() { AWAKE_MS } else { WAITING_MS };
+            most.saturating_sub(self.api.now().wrapping_sub(self.touched))
         }
 
         /// Writes the card left of the face when what it says has changed.
@@ -203,24 +213,54 @@ mod device {
             self.save();
         }
 
-        fn message(&mut self, m: &[u8]) -> bool {
-            let before = self.kept.card;
-            if let Some(answer) = card::take(&mut self.kept.card, m) {
+        /// A message from the phone: a card or market days that changed are kept and drawn.
+        fn message(&mut self, m: &[u8]) {
+            let (card, markets) = (self.kept.card, self.kept.markets);
+            if let Some(answer) = card::take(&mut self.kept.card, &mut self.kept.markets, m) {
                 self.api.send(answer);
             }
-            let changed = self.kept.card != before;
-            if changed {
-                self.save();
-                self.tile();
+            if self.kept.card == card && self.kept.markets == markets {
+                return;
             }
-            changed
+            self.save();
+            if self.kept.card != card {
+                self.tile();
+                self.stale = true;
+            }
+            // off the screen, both wait for `back`
+            if !self.paused {
+                if self.kept.markets != markets {
+                    self.draw_market();
+                }
+                self.fresh();
+            }
+        }
+
+        /// Draws the card if it changed since it was drawn. On the page next to the watch face a going steep keeps
+        /// the screen, and the card is drawn when that steep ends.
+        fn fresh(&mut self) {
+            if self.stale && !(self.single && self.kept.steep.is_some()) {
+                self.draw_card();
+            }
+            self.stale = false;
+        }
+
+        /// On the screen again: the card may have changed, and the day may have turned.
+        fn back(&mut self) {
+            self.paused = false;
+            self.hello();
+            self.fresh();
+            self.draw_market();
+            self.wake();
         }
 
         fn start(&mut self, blend: u8) {
             self.kept.steep = Steep::start(blend, self.clock());
+            self.kept.picked = Some(blend);
             self.said = Some(Phase::Steeping);
             self.alerts = 0;
             self.save();
+            self.draw_timer();
         }
 
         fn stop(&mut self) {
@@ -228,17 +268,15 @@ mod device {
             self.said = None;
             self.motor.off();
             self.save();
+            self.draw_timer();
         }
 
-        /// A going steep: buzzes when it turns ready and when it is done, and moves the timer's digits. True when
-        /// the whole screen has to be drawn again.
-        fn steeping(&mut self) -> bool {
-            let Some(steep) = self.kept.steep else { return false };
+        /// A going steep: buzzes when it turns ready and when it is done, and moves the timer's digits.
+        fn steeping(&mut self) {
+            let Some(steep) = self.kept.steep else { return };
             let now = self.clock();
             if !steep.current(now) {
-                self.stop();
-                self.screen = self.first();
-                return true;
+                return self.stop();
             }
             let phase = steep.phase(now);
             if self.said != Some(phase) {
@@ -248,58 +286,28 @@ mod device {
                     self.alerted = self.api.now();
                 }
                 self.said = Some(phase);
-                self.screen = At::Timer(steep.blend);
-                return true;
+                self.draw_timer();
+                return self.turn(TIMER, true);
             }
             if phase == Phase::Done && self.alerts < ALERTS && self.api.now().wrapping_sub(self.alerted) >= ALERT_EVERY_MS {
                 self.motor.play(ALERT);
                 self.alerts += 1;
                 self.alerted = self.api.now();
             }
-            if self.screen == At::Timer(steep.blend) && steep.left(now) != self.shown {
+            if steep.left(now) != self.shown {
                 self.shown = steep.left(now);
-                if let Some(built) = &self.built {
-                    let second: Result<(), LvError> = built.second(&mut self.batch, steep.tea(), Timer::Going(phase, self.shown));
-                    let _ = second.and_then(|()| self.batch.submit(&self.lv));
-                }
+                let second = self.screen.second(&mut self.batch, steep.tea(), phase, self.shown);
+                let _ = second.and_then(|()| self.batch.submit(&self.lv));
             }
-            false
         }
 
-        /// A click on the part with this handle; true when the screen changed.
-        fn click(&mut self, handle: i16) -> bool {
-            let Some(built) = &self.built else { return false };
-            match (self.screen, built.row(handle)) {
-                (At::Home, Some(0)) => self.screen = At::Card,
-                (At::Home, Some(row)) => self.screen = At::Blends(MOODS[(row - 1) % MOODS.len()]),
-                (At::Blends(mood), Some(row)) => {
-                    let Some((blend, _)) = mood.blends().nth(row) else { return false };
-                    self.screen = At::Timer(blend);
-                }
-                (At::Timer(blend), None) if built.button(handle) => {
-                    if self.kept.steep.is_some_and(|steep| steep.blend == blend) {
-                        self.stop();
-                        // on the page there is no way back from a tea but this
-                        if self.api.on_page() {
-                            self.screen = At::Card;
-                        }
-                    } else {
-                        self.start(blend);
-                    }
-                }
-                _ => return false,
+        /// A click on the part with this handle.
+        fn click(&mut self, handle: i16) {
+            match (self.screen.tap(handle), self.kept.steep, self.kept.picked) {
+                (Some(Tap::Tea(blend)), None, _) | (Some(Tap::Button), None, Some(blend)) => self.start(blend),
+                (Some(Tap::Button), Some(_), _) => self.stop(),
+                _ => {}
             }
-            true
-        }
-
-        /// Back; false at the first screen, where back leaves the app.
-        fn back(&mut self) -> bool {
-            self.screen = match self.screen {
-                At::Home => return false,
-                At::Card | At::Blends(_) => At::Home,
-                At::Timer(blend) => At::Blends(BLENDS[usize::from(blend) % BLENDS.len()].mood),
-            };
-            true
         }
     }
 
@@ -317,18 +325,22 @@ mod device {
         if stock::theme(&mut batch).and_then(|()| batch.submit(&lv)).is_err() {
             return 2;
         }
-        let mut app = App { api, lv, batch, kept, built: None, screen: At::Home, motor: Motor::new(api), drawn: 0, awake: false, said: None, asked: false, shown: 0, alerts: 0, alerted: 0 };
+        // pages need the loader of 2026-11-16: an older one shows the parts one at a time, as the page does
+        let paged = if api.on_page() { None } else { Screen::pages(&mut batch).and_then(|screen| batch.submit(&lv).map(|()| screen)).ok() };
+        if paged.is_none() {
+            batch.clear();
+        }
+        let single = paged.is_none();
+        let screen = paged.unwrap_or_else(Screen::single);
+        let mut app = App { api, lv, batch, kept, screen, single, motor: Motor::new(api), touched: 0, awake: false, said: None, asked: false, shown: 0, alerts: 0, alerted: 0, paused: false, stale: false };
         // a steep that finished while the app was away is shown, not buzzed again
         app.said = app.kept.steep.map(|steep| steep.phase(app.clock()));
         app.alerts = ALERTS;
-        app.screen = app.first();
-        api.own_back(true);
         let mut message = [0u8; MSG_MAX];
-        app.steeping();
         app.draw();
+        app.steeping();
         app.tile();
         app.hello();
-        let mut paused = false;
         loop {
             let mut wait = u32::MAX;
             if app.awake {
@@ -338,7 +350,7 @@ mod device {
                     wait = u32::MAX;
                 }
             }
-            if app.kept.steep.is_some() && !paused {
+            if app.kept.steep.is_some() && !app.paused {
                 wait = wait.min(LOOK_MS);
             }
             if let Some(motor) = app.motor.wait() {
@@ -346,40 +358,33 @@ mod device {
             }
             let event = api.event(wait);
             app.motor.update();
-            let mut redraw = false;
             while let Some(m) = api.recv(&mut message) {
-                redraw |= app.message(m);
+                app.message(m);
             }
-            match event.map(|e| (e.kind, e.x, e.y)) {
-                Some((BUTTON, ..)) => {
-                    if paused || !app.back() {
-                        app.motor.off();
-                        app.rest();
-                        return 0;
-                    }
-                    redraw = true;
-                }
-                Some((PAUSE, ..)) => {
+            match event {
+                // the crown, or the swipe back where there are no pages to swipe through
+                Some(e) if e.kind == BUTTON => {
                     app.motor.off();
                     app.rest();
-                    paused = true;
+                    return 0;
                 }
-                Some((RESUME, ..)) => {
-                    paused = false;
-                    if app.kept.steep.is_none() {
-                        app.screen = app.first();
+                Some(e) if e.kind == PAUSE => {
+                    app.motor.off();
+                    app.rest();
+                    app.paused = true;
+                }
+                Some(e) if e.kind == RESUME => app.back(),
+                Some(e) if e.kind == LV && !app.paused => {
+                    if app.screen.settled(&e).is_some() {
+                        app.wake();
+                    } else if e.y == CLICKED {
+                        app.click(e.x);
                     }
-                    app.hello();
-                    redraw = true;
                 }
-                Some((LV, handle, CLICKED)) if !paused => redraw |= app.click(handle),
                 _ => {}
             }
-            if !paused {
-                redraw |= app.steeping();
-                if redraw {
-                    app.draw();
-                }
+            if !app.paused {
+                app.steeping();
             }
         }
     }
