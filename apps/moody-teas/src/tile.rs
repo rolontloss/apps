@@ -65,11 +65,21 @@ pub fn code(card: Option<&Card>) -> Option<[u8; CODE]> {
     if let Some(leaves) = card.leaves {
         put(&mut record[LEAVES_AT..TO_GO_AT], Line::new().number(leaves).text(if leaves == 1 { " leaf" } else { " leaves" }).as_str());
     }
-    if let Some(to_go) = card.leaves_to_go() {
-        put(&mut record[TO_GO_AT..], Line::new().number(to_go).text(" to go").as_str());
+    match (card.ready(), card.leaves_to_go()) {
+        (Some(drinks), _) => put(&mut record[TO_GO_AT..], ready(drinks).as_str()),
+        (None, Some(to_go)) => put(&mut record[TO_GO_AT..], Line::new().number(to_go).text(" to go").as_str()),
+        (None, None) => {}
     }
     Some(record)
 }
+
+/// Free drinks with nothing on the way to the next, in the 15 bytes the cards left of the face have for it.
+fn ready(drinks: u32) -> Line {
+    Line::new().number(drinks).text(if drinks == 1 { " drink ready" } else { " drinks ready" })
+}
+
+/// What a watch with no card says to do, in the words of the phone app's own button. On the card left of the face.
+pub const NOBODY: &str = "Tap Add to my CMF watch on your phone";
 
 /// Indexes into `widget-icons/`, in file name order.
 const LEAF: u8 = 0;
@@ -96,16 +106,17 @@ pub struct Tile {
 impl Tile {
     pub fn new(card: Option<&Card>) -> Tile {
         let Some(card) = card else {
-            return Tile { columns: [None, None, None], text: Line::new().text("Sign in on your phone"), member: Line::new(), gold: false };
+            return Tile { columns: [None, None, None], text: Line::new().text(NOBODY), member: Line::new(), gold: false };
         };
         let (member, gold) = (Line::new().text(card.name.as_str()).text("\n").text(card.status.as_str()), card.gold);
         let Some(leaves) = card.leaves else {
             return Tile { columns: [None, None, None], text: Line::new().text("Member card"), member, gold };
         };
         let count = Line::new().number(leaves).text(if leaves == 1 { " leaf" } else { " leaves" });
-        let text = match card.leaves_to_go() {
-            Some(to_go) => count.text("\n").number(to_go).text(" to a free drink"),
-            None => count,
+        let text = match (card.ready(), card.leaves_to_go()) {
+            (Some(drinks), _) => count.text("\n").text(ready(drinks).as_str()),
+            (None, Some(to_go)) => count.text("\n").number(to_go).text(" to a free drink"),
+            (None, None) => count,
         };
         let drinks = card.drinks();
         let ready = Line::new().number(drinks).text(if drinks == 1 { " drink" } else { " drinks" });
@@ -179,7 +190,7 @@ mod tests {
         let nobody = record(None);
         assert_eq!(nobody.len(), 64);
         assert_eq!(&nobody[..10], b"Moody Teas");
-        assert_eq!(&nobody[24..45], b"Sign in on your phone");
+        assert_eq!(&nobody[24..62], b"Tap Add to my CMF watch on your phone\0");
     }
 
     /// The same vectors are in the phone app's tests (CMFWatchTileTests): change both or neither.
@@ -197,6 +208,11 @@ mod tests {
         assert_eq!(plain[BITS_AT..TITLE_AT], gold[BITS_AT..TITLE_AT], "the same member code");
         assert_eq!((&plain[TITLE_AT..TITLE_AT + 11], &plain[LEAVES_AT..LEAVES_AT + 7]), (&b"Moody Teas\0"[..], &b"1 leaf\0"[..]));
         assert_eq!(&plain[TO_GO_AT..TO_GO_AT + 9], b"99 to go\0");
+        // a whole number of drinks: the last line says what is ready, where "100 to go" would read as none
+        let line = |leaves| code(Some(&member(leaves, 100, "", "", false))).unwrap()[TO_GO_AT..].to_vec();
+        assert_eq!((&line(100)[..14], &line(300)[..15]), (&b"1 drink ready\0\0"[..14], &b"3 drinks ready\0"[..]));
+        assert_eq!(&line(9_999_900)[..], b"99999 drinks re\0", "cut, and never past the record");
+        assert_eq!(&line(0)[..10], b"100 to go\0");
         let long = code(Some(&member(9_999_999, 9_999_999, &"é".repeat(24), &"é".repeat(12), false))).unwrap();
         assert_eq!((long[TITLE_AT + 18], long[TITLE_AT + 19], long[STATUS_AT + 12], long[LEAVES_AT + 15], long[CODE - 1]), (0, 0, 0, 0, 0), "cut at a character");
         assert_eq!(code(None), None);
@@ -207,6 +223,8 @@ mod tests {
         let text = |leaves, goal| Tile::new(Some(&test(leaves, goal, ""))).text.as_str().to_owned();
         assert_eq!(text(Some(245), Some(100)), "245 leaves\n55 to a free drink");
         assert_eq!(text(Some(1), None), "1 leaf");
+        assert_eq!((text(Some(100), Some(100)), text(Some(300), Some(100))), ("100 leaves\n1 drink ready".to_owned(), "300 leaves\n3 drinks ready".to_owned()));
+        assert!(text(Some(9_999_999), Some(1)).len() <= 39 && NOBODY.len() <= 39, "fits the text card's value");
         assert_eq!(text(None, Some(100)), "Member card");
         assert!(text(Some(9_999_999), Some(9_999_999)).len() <= 39, "fits the text card's value");
     }

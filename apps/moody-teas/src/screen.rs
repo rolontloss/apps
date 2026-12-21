@@ -29,12 +29,15 @@ pub const FONT_SMALL: u8 = 2;
 /// Each opens in a batch of its own: a missing font file stops the batch it is in.
 pub const FONTS: [(u8, StockFont); 3] = [(stock::FONT, stock::SYSTEM_FONT), (FONT_CLOCK, StockFont::F48M), (FONT_SMALL, StockFont::F24M)];
 
-/// LVGL 8.3 `LV_EVENT_CLICKED`.
+/// LVGL 8.3 `LV_EVENT_PRESSED` and `LV_EVENT_CLICKED`.
+pub const PRESSED: i16 = 1;
 pub const CLICKED: i16 = 7;
+/// The loader's status bar (the time) has the top of the screen: nothing of the app starts above this.
+const BAR: i16 = 30;
 const CENTERED: i32 = 2; // LV_TEXT_ALIGN_CENTER
 
 /// The pages, left to right.
-const CARD: usize = 0;
+pub const CARD: usize = 0;
 pub const TIMER: usize = 1;
 const MARKET: usize = 2;
 const PARTS: usize = 3;
@@ -58,15 +61,18 @@ const PAPER: i32 = (qr::SIDE as i32 + 4) * MODULE as i32;
 /// The member card from the top: the mark, the name, the tier, the code on its paper, the leaves, what is left.
 #[cfg(test)]
 const MARK_SIDE: i32 = 56;
-const MARK_Y: i16 = 22;
+const MARK_Y: i16 = BAR;
 const NAME_Y: i16 = 82;
 const STATUS_Y: i16 = 120;
 const PAPER_Y: i16 = 156;
 const LEAVES_Y: i16 = 322;
 const TO_GO_Y: i16 = 362;
+const UNDER_W: i32 = 290;
+/// The two lines of a watch with no card.
+const NOBODY: (i32, i32) = (340, 64);
 
 /// A going steep from the top: the mood in its pill, the tea, the water, the ring, the button.
-const MOOD_Y: i16 = 28;
+const MOOD_Y: i16 = BAR;
 const MOOD_W: i32 = 164;
 const MOOD_H: i32 = 36;
 const TEA_Y: i16 = 68;
@@ -98,6 +104,14 @@ const FIRST_Y: i16 = 226;
 const SECOND_Y: i16 = 300;
 const SECOND_Y_AFTER_ONE_LINE: i16 = 274;
 
+/// The question on the card's page when the phone sent another member's card: a line, two lines, two buttons.
+const SWITCH_Y: i16 = 84;
+const WHY_Y: i16 = 132;
+const WHY: (i32, i32) = (340, 64);
+const CHOICE: (i32, i32) = (230, 64);
+const YES_Y: i16 = 218;
+const NO_Y: i16 = 298;
+
 /// What the timer page shows, with the parts a touch or a second changes.
 #[derive(Clone, Copy)]
 enum Steeper {
@@ -113,6 +127,10 @@ pub enum Tap {
     Tea(u8),
     /// The timer's one button: start, stop, or put a finished steep away.
     Button,
+    /// The card the phone sent takes the place of the one here.
+    Switch,
+    /// The card here stays.
+    Keep,
 }
 
 pub struct Screen {
@@ -120,6 +138,8 @@ pub struct Screen {
     pager: Option<stock::HPager<PARTS>>,
     parts: [Option<Obj>; PARTS],
     steeper: Option<Steeper>,
+    /// The two buttons of the question about another member's card, while it is asked: switch, keep.
+    asking: Option<(Obj, Obj)>,
 }
 
 fn fill(color: Rgb) -> i32 {
@@ -229,14 +249,19 @@ fn pill(b: &mut Batch, parent: Obj, at: (Align, i16), (wide, high): (i32, i32), 
     Ok(pill)
 }
 
-/// The timer's button: a pill in the mood's colour that sends its click.
+/// A button: a pill in `color` that tells of its press and its click.
 fn button(b: &mut Batch, parent: Obj, at: (Align, i16), size: (i32, i32), color: Rgb, text: &str) -> Result<Obj, LvError> {
     let button = pill(b, parent, at, size, fill(color), on(color), stock::FONT, text)?;
     b.style(button, Prop::BgColor, stock::PRESSED, fill(color.scale(820)))?;
     b.flags(button, &[Flag::Clickable], &[])?;
-    b.events(button, &[Ev::Clicked])?;
+    b.events(button, TOUCHES)?;
     Ok(button)
 }
+
+/// What a part that can be tapped tells the app: the press, so that a click counts only for the part the finger
+/// went down on, with nothing between (`main.rs`, `click`). The watch itself sends no click for a finger that has
+/// started a swipe or a scroll.
+const TOUCHES: &[Ev] = &[Ev::Pressed, Ev::Clicked];
 
 /// Paints the code's modules into `pixels`, [`CODE_SIDE`] a side, black on white.
 pub fn code(grid: &Grid, pixels: &mut [u16; CODE_PIXELS]) {
@@ -249,12 +274,12 @@ pub fn code(grid: &Grid, pixels: &mut [u16; CODE_PIXELS]) {
 impl Screen {
     /// The three pages, still empty.
     pub fn pages(b: &mut Batch) -> Result<Screen, LvError> {
-        Ok(Screen { pager: Some(stock::hpager::<PARTS>(b, PARTS)?), parts: [None; PARTS], steeper: None })
+        Ok(Screen { pager: Some(stock::hpager::<PARTS>(b, PARTS)?), parts: [None; PARTS], steeper: None, asking: None })
     }
 
     /// For the page next to the watch face: one part at a time.
     pub fn single() -> Screen {
-        Screen { pager: None, parts: [None; PARTS], steeper: None }
+        Screen { pager: None, parts: [None; PARTS], steeper: None, asking: None }
     }
 
     /// Makes room for `part`: what it showed goes, and without pages every other part goes too. Gives where it is
@@ -268,6 +293,9 @@ impl Screen {
                 if other == TIMER {
                     self.steeper = None;
                 }
+                if other == CARD {
+                    self.asking = None;
+                }
                 b.del(old)?;
             }
         }
@@ -277,22 +305,23 @@ impl Screen {
     /// The member card, in the brand's sage or in gold for a gold card: the mark, the name (a gold member's picked
     /// title), the tier, the code to scan as small as it stays easy to read, the leaves, and a ring that fills
     /// toward the next free drink once the phone has said how many leaves one takes. `pixels` holds the code's
-    /// picture (see [`code`]), `mark` the brand's mark with its side. Without a card: nobody is signed in on the
-    /// phone yet.
+    /// picture (see [`code`]), `mark` the brand's mark with its side. Without a card: what to tap on the phone to
+    /// put one here, in the words of the phone app's own button.
     pub fn card(&mut self, b: &mut Batch, card: Option<&Card>, pixels: Option<&'static [u16]>, mark: Option<(&'static [u16], u16)>) -> Result<(), LvError> {
         let parent = self.room(b, CARD)?;
         let page = plain(b, parent)?;
         self.parts[CARD] = Some(page);
         let Some(card) = card else {
-            line(b, page, (Align::Center, -34), 360, stock::FONT, stock::WHITE, "Moody Teas")?;
-            line(b, page, (Align::Center, 22), 360, FONT_SMALL, stock::GREY, "Sign in on your phone")?;
+            line(b, page, (Align::Center, -50), 360, stock::FONT, stock::WHITE, "Moody Teas")?;
+            lines(b, page, (Align::Center, 24), NOBODY, FONT_SMALL, stock::GREY, "On your phone, tap\nAdd to my CMF watch")?;
             return Ok(());
         };
         let (paint, ink) = if card.gold { (GOLD, GOLD_INK) } else { (SAGE, SAGE_INK) };
         b.style(page, Prop::BgColor, 0, fill(paint))?;
         b.style(page, Prop::BgOpa, 0, 255)?;
-        let way = match (card.leaves_to_go(), card.goal) {
-            (Some(to_go), Some(goal)) if goal > 0 => (u64::from(goal - to_go.min(goal)) * 100 / u64::from(goal)) as i32,
+        let way = match (card.ready(), card.leaves_to_go(), card.goal) {
+            (Some(_), ..) => 100,
+            (None, Some(to_go), Some(goal)) if goal > 0 => (u64::from(goal - to_go.min(goal)) * 100 / u64::from(goal)) as i32,
             _ => 0,
         };
         ring(b, page, stock::SCREEN - 8, 8, ink, fill(paint.scale(800)), way)?;
@@ -326,9 +355,29 @@ impl Screen {
             let leaves = Line::new().number(n).text(if n == 1 { " leaf" } else { " leaves" });
             line(b, page, (Align::TopMid, LEAVES_Y), 270, stock::FONT, fill(ink), leaves.as_str())?;
         }
-        if let Some(to_go) = card.leaves_to_go() {
-            line(b, page, (Align::TopMid, TO_GO_Y), 230, FONT_SMALL, fill(ink), Line::new().number(to_go).text(" to a free drink").as_str())?;
+        let under = match (card.ready(), card.leaves_to_go()) {
+            (Some(1), _) => Some(Line::new().text("Free drink ready")),
+            (Some(drinks), _) => Some(Line::new().number(drinks).text(" free drinks ready")),
+            (None, Some(to_go)) => Some(Line::new().number(to_go).text(" to a free drink")),
+            (None, None) => None,
+        };
+        if let Some(under) = under {
+            line(b, page, (Align::TopMid, TO_GO_Y), UNDER_W, FONT_SMALL, fill(ink), under.as_str())?;
         }
+        Ok(())
+    }
+
+    /// On the card's page while the phone has sent another member's card: whether that one takes the place of the
+    /// card here. Nothing of either card shows.
+    pub fn ask(&mut self, b: &mut Batch) -> Result<(), LvError> {
+        let parent = self.room(b, CARD)?;
+        let page = plain(b, parent)?;
+        self.parts[CARD] = Some(page);
+        line(b, page, (Align::TopMid, SWITCH_Y), 300, stock::FONT, stock::WHITE, "Switch card?")?;
+        lines(b, page, (Align::TopMid, WHY_Y), WHY, FONT_SMALL, stock::GREY, "Your phone has another member's card")?;
+        let switch = button(b, page, (Align::TopMid, YES_Y), CHOICE, SAGE, "Switch")?;
+        let keep = button(b, page, (Align::TopMid, NO_Y), CHOICE, Rgb(0x29, 0x2D, 0x31), "Keep this one")?;
+        self.asking = Some((switch, keep));
         Ok(())
     }
 
@@ -379,7 +428,7 @@ impl Screen {
                 b.style(*row, p, 0, 0)?;
             }
             b.style(*row, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
-            b.events(*row, &[Ev::Clicked])?;
+            b.events(*row, TOUCHES)?;
             let mood = b.create(Class::Obj, *row)?;
             b.size(mood, 8, 56)?;
             b.align(mood, Align::LeftMid, 24, 0)?;
@@ -472,6 +521,11 @@ impl Screen {
     /// What a click on the part with this handle means.
     pub fn tap(&self, handle: i16) -> Option<Tap> {
         let is = |obj: Obj| i32::from(obj.0) == i32::from(handle);
+        if let Some((switch, keep)) = self.asking {
+            if is(switch) || is(keep) {
+                return Some(if is(switch) { Tap::Switch } else { Tap::Keep });
+            }
+        }
         match self.steeper? {
             Steeper::Teas { start, .. } if start.is_some_and(is) => Some(Tap::Button),
             Steeper::Teas { rows, .. } => rows.iter().position(|&row| is(row)).map(|place| Tap::Tea(LISTED[place])),
@@ -555,6 +609,16 @@ mod tests {
                 send(&mut b).unwrap();
                 screen.card(&mut b, None, None, None).unwrap();
                 send(&mut b).unwrap();
+                // the question about another member's card, with the timer's part there or not
+                screen.ask(&mut b).unwrap();
+                send(&mut b).unwrap();
+                let (switch, keep) = screen.asking.unwrap();
+                assert_eq!((screen.tap(switch.0 as i16), screen.tap(keep.0 as i16)), (Some(Tap::Switch), Some(Tap::Keep)));
+                for whole in [100, 300] {
+                    screen.card(&mut b, Some(&test(Some(whole), Some(100), "Jordan")), Some(&PIXELS), None).unwrap();
+                    send(&mut b).unwrap();
+                }
+                assert_eq!((screen.asking, screen.tap(switch.0 as i16) == Some(Tap::Switch)), (None, false), "the card took the question's place");
                 for picked in [None, Some(4), Some(200)] {
                     screen.teas(&mut b, picked, send).unwrap();
                     send(&mut b).unwrap();
@@ -632,7 +696,15 @@ mod tests {
         }
         let line = |y: i16, high: i32| half(i32::from(y), i32::from(y) + high);
         assert!(MARK_SIDE / 2 <= line(MARK_Y, MARK_SIDE) && 270 / 2 <= line(NAME_Y, 40) && 300 / 2 <= line(STATUS_Y, 30), "the card's top");
-        assert!(270 / 2 <= line(LEAVES_Y, 40) && 230 / 2 <= line(TO_GO_Y, 30), "the card's leaves");
+        assert!(270 / 2 <= line(LEAVES_Y, 40) && UNDER_W / 2 <= line(TO_GO_Y, 30), "the card's leaves");
+        // the status bar's 30 px at the top are the loader's
+        for top in [MARK_Y, MOOD_Y, SWITCH_Y, ASKED_Y, TOP_PAD as i16] {
+            assert!(top >= BAR, "{top}");
+        }
+        // a watch with no card, and the question about another member's card
+        assert!(NOBODY.0 / 2 <= half(233 + 24 - NOBODY.1 / 2, 233 + 24 + NOBODY.1 / 2) && 233 - 50 + 20 <= 233 + 24 - NOBODY.1 / 2, "what to tap on the phone");
+        assert!(300 / 2 <= line(SWITCH_Y, 40) && WHY.0 / 2 <= line(WHY_Y, WHY.1) && CHOICE.0 / 2 <= line(YES_Y, CHOICE.1) && CHOICE.0 / 2 <= line(NO_Y, CHOICE.1), "the question");
+        assert!(i32::from(SWITCH_Y) + 40 <= i32::from(WHY_Y) && i32::from(WHY_Y) + WHY.1 <= i32::from(YES_Y) && i32::from(YES_Y) + CHOICE.1 < i32::from(NO_Y), "nothing over another");
         let paper = i32::from(PAPER_Y);
         assert!(i32::from(STATUS_Y) + 30 <= paper && paper + PAPER <= i32::from(LEAVES_Y), "the code between the tier and the leaves");
         assert!(i32::from(MARK_Y) + MARK_SIDE <= i32::from(NAME_Y) + 4 && i32::from(LEAVES_Y) + 40 <= i32::from(TO_GO_Y) + 2, "nothing over another");

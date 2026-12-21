@@ -12,12 +12,16 @@
 //! | phone | `M` `markets` | the market days alone, when nobody is signed in |
 //! | phone | `X` `code[15]` | they signed out |
 //! | watch | `K` | this card is here |
-//! | watch | `N` | another card is here; it has to leave first |
+//! | watch | `N` | another card is here; the watch asks whether the sent one takes its place |
 //! | watch | `M` | the market days are here |
 //!
 //! Numbers are little-endian; `leaves` is all ones when the phone doesn't know it. `goal` is how many leaves one free
 //! drink takes, 0 when the phone doesn't know it. `gold` is 1 for a gold card. `status` is the member's tier in the
 //! rewards program, at most 24 bytes. `name` is the rest, UTF-8: the first name, or the title a gold member picked.
+//!
+//! A card for another member than the one on the watch is never taken by itself: anyone in range can send one. The
+//! watch asks ([`Offer`]) and takes it on a touch of "Switch"; it then says `?` `1`, and the phone sends the card
+//! once more and gets its `K`.
 //!
 //! The phone also leaves its last `G`, `E` or `X` on the watch as the app's start message (the stub's `PUSH`), so the card
 //! is current when the app opens without the phone near.
@@ -133,6 +137,13 @@ impl Card {
         Some(goal - leaves % goal)
     }
 
+    /// Free drinks that are ready with nothing on the way to the next: the leaves are a whole number of drinks. The
+    /// card says so then, where "100 to a free drink" would read as none.
+    pub fn ready(&self) -> Option<u32> {
+        let (leaves, goal) = (self.leaves?, self.goal?);
+        (leaves > 0 && leaves % goal == 0).then_some(leaves / goal)
+    }
+
     /// Free drinks the leaves already cover.
     pub fn drinks(&self) -> u32 {
         match (self.leaves, self.goal) {
@@ -142,13 +153,43 @@ impl Card {
     }
 }
 
+/// Another member's card that the phone sent while a card is here. It waits for a touch on the watch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Offer {
+    /// The card that waits.
+    pub card: Option<Card>,
+    /// The code of a card that was turned down since the app opened: it is not asked about again.
+    kept_out: Option<[u8; CODE]>,
+}
+
+impl Offer {
+    /// "Switch": the card that waited is the card now. True when there was one.
+    pub fn switch(&mut self, card: &mut Option<Card>) -> bool {
+        let Some(offered) = self.card.take() else { return false };
+        *card = Some(offered);
+        true
+    }
+
+    /// "Keep": the card here stays, and the one that waited is not asked about again.
+    pub fn keep(&mut self) {
+        self.kept_out = self.card.take().map(|card| card.code).or(self.kept_out);
+    }
+
+    fn wait(&mut self, sent: Card) {
+        if self.kept_out != Some(sent.code) {
+            self.card = Some(sent);
+        }
+    }
+}
+
 /// Said when the app opens, so a phone that listens answers right away.
 pub fn hello(card: Option<&Card>) -> &'static [u8] {
     if card.is_some() { FULL } else { EMPTY }
 }
 
-/// One message from the phone: changes `card` and `markets` and gives the answer to send back.
-pub fn take(card: &mut Option<Card>, markets: &mut Option<Markets>, m: &[u8]) -> Option<&'static [u8]> {
+/// One message from the phone: changes `card`, `markets` and what `offer` waits with, and gives the answer to send
+/// back.
+pub fn take(card: &mut Option<Card>, markets: &mut Option<Markets>, offer: &mut Offer, m: &[u8]) -> Option<&'static [u8]> {
     let (kind, body) = m.strip_prefix(b"MT1")?.split_first()?;
     match kind {
         b'M' => {
@@ -160,13 +201,17 @@ pub fn take(card: &mut Option<Card>, markets: &mut Option<Markets>, m: &[u8]) ->
             let (block, member) = rest.split_at_checked(usize::from(length))?;
             let read = Markets::read(block)?;
             // the market days are everybody's: they stay even when the card is another member's
-            let answer = member_card(card, b'E', member)?;
+            let answer = member_card(card, offer, b'E', member)?;
             *markets = Some(read);
             Some(answer)
         }
-        b'C' | b'D' | b'E' => member_card(card, *kind, body),
+        b'C' | b'D' | b'E' => member_card(card, offer, *kind, body),
         b'X' => {
             let code: &[u8; CODE] = body.try_into().ok()?;
+            // whoever waited signed out again
+            if offer.card.is_some_and(|waiting| waiting.code == *code) {
+                offer.card = None;
+            }
             if card.is_some_and(|here| here.code != *code) {
                 return Some(OTHER);
             }
@@ -178,7 +223,7 @@ pub fn take(card: &mut Option<Card>, markets: &mut Option<Markets>, m: &[u8]) ->
 }
 
 /// The card in a `C`, `D` or `E` message.
-fn member_card(card: &mut Option<Card>, kind: u8, body: &[u8]) -> Option<&'static [u8]> {
+fn member_card(card: &mut Option<Card>, offer: &mut Offer, kind: u8, body: &[u8]) -> Option<&'static [u8]> {
     let mut sent = match kind {
         b'E' => Card::read_with_status(body)?,
         b'D' => Card::read(body)?,
@@ -186,8 +231,11 @@ fn member_card(card: &mut Option<Card>, kind: u8, body: &[u8]) -> Option<&'stati
     };
     if let Some(here) = card {
         if here.code != sent.code {
+            offer.wait(sent);
             return Some(OTHER);
         }
+        // the member of the card here is signed in again: nobody waits
+        offer.card = None;
         sent.leaves = sent.leaves.or(here.leaves);
         sent.goal = sent.goal.or(here.goal);
         // a phone app that does not send the status keeps the last one
@@ -219,9 +267,46 @@ pub mod tests {
     /// A message about the card alone: the market days stay as they are.
     fn take(card: &mut Option<Card>, m: &[u8]) -> Option<&'static [u8]> {
         let mut markets = None;
-        let answer = super::take(card, &mut markets, m);
+        let answer = super::take(card, &mut markets, &mut Offer::default(), m);
         assert_eq!(markets, None);
         answer
+    }
+
+    #[test]
+    fn another_members_card_waits_for_a_touch_on_the_watch() {
+        let jordan = member(245, 100, "Jordan", "Expert", false);
+        let sam = Card { code: *ELSE, ..member(7, 100, "Sam", "Legend", true) };
+        let (mut card, mut markets, mut offer) = (Some(jordan), None, Offer::default());
+        let mut say = |card: &mut Option<Card>, offer: &mut Offer, m: &[u8]| super::take(card, &mut markets, offer, m);
+        // sent, it changes nothing but waits
+        assert_eq!(say(&mut card, &mut offer, &with_status(&sam)), Some(OTHER));
+        assert_eq!((card, offer.card), (Some(jordan), Some(sam)));
+        // "Switch" makes it the card, with everything it came with and nothing of the card before
+        assert!(offer.switch(&mut card));
+        assert_eq!((card, offer.card), (Some(sam), None));
+        assert!(!offer.switch(&mut card), "nothing waits any more");
+        assert_eq!(say(&mut card, &mut offer, &with_status(&sam)), Some(HERE), "the phone sends it once more and hears it is here");
+        // "Keep": the card stays, and the same card sent again in this run does not wait again
+        assert_eq!(say(&mut card, &mut offer, &with_status(&jordan)), Some(OTHER));
+        offer.keep();
+        assert_eq!((card, offer.card), (Some(sam), None));
+        assert_eq!(say(&mut card, &mut offer, &with_status(&jordan)), Some(OTHER));
+        assert_eq!(offer.card, None, "turned down once, not asked about again");
+        // a third member's card does wait, and leaves when that member signs out or the card's own member is back
+        let third = Card { code: *b"042CCCCCCCCCCCC", ..jordan };
+        assert_eq!(say(&mut card, &mut offer, &with_status(&third)), Some(OTHER));
+        assert_eq!(say(&mut card, &mut offer, &away(&third.code)), Some(OTHER));
+        assert_eq!((card, offer.card), (Some(sam), None));
+        assert_eq!(say(&mut card, &mut offer, &with_status(&third)), Some(OTHER));
+        assert_eq!(say(&mut card, &mut offer, &with_status(&sam)), Some(HERE));
+        assert_eq!(offer.card, None);
+        // a card that is no card never waits
+        assert_eq!(say(&mut card, &mut offer, &message(b"0430123456789AB", 1, "")), None);
+        assert_eq!(offer.card, None);
+        // with no card here there is nothing to ask
+        let (mut card, mut offer) = (None, Offer::default());
+        assert_eq!(say(&mut card, &mut offer, &with_status(&sam)), Some(HERE));
+        assert_eq!((card, offer.card), (Some(sam), None));
     }
 
     fn away(code: &[u8; CODE]) -> Vec<u8> {
@@ -319,6 +404,9 @@ pub mod tests {
         assert_eq!(facts(Some(245), Some(100)), (Some(55), 2));
         assert_eq!(facts(Some(245), None), (None, 0));
         assert_eq!(facts(None, Some(100)), (None, 0));
+        let ready = |leaves, goal| test(leaves, goal, "").ready();
+        assert_eq!((ready(Some(100), Some(100)), ready(Some(300), Some(100))), (Some(1), Some(3)));
+        assert_eq!((ready(Some(0), Some(100)), ready(Some(245), Some(100)), ready(Some(100), None), ready(None, Some(100))), (None, None, None, None));
     }
 
     #[test]
@@ -337,23 +425,23 @@ pub mod tests {
         let both = [b"MT1G", &[block.len() as u8][..], &block, princess.write(&mut [0; WRITTEN])].concat();
         assert!(both.len() <= 128, "{}", both.len());
         let (mut card, mut markets) = (None, None);
-        assert_eq!(super::take(&mut card, &mut markets, &both), Some(HERE));
+        assert_eq!(super::take(&mut card, &mut markets, &mut Offer::default(), &both), Some(HERE));
         assert_eq!((card, markets), (Some(princess), Some(sent())));
         // alone, and to a watch with nobody on it
         let (mut card, mut markets) = (None, None);
-        assert_eq!(super::take(&mut card, &mut markets, &[b"MT1M", &block[..]].concat()), Some(MARKETS));
+        assert_eq!(super::take(&mut card, &mut markets, &mut Offer::default(), &[b"MT1M", &block[..]].concat()), Some(MARKETS));
         assert_eq!((card, markets), (None, Some(sent())));
         // another member's card stays, the market days are taken
         let mut card = Some(Card { code: *ELSE, ..princess });
         let mut markets = None;
-        assert_eq!(super::take(&mut card, &mut markets, &both), Some(OTHER));
+        assert_eq!(super::take(&mut card, &mut markets, &mut Offer::default(), &both), Some(OTHER));
         assert_eq!((card.map(|card| card.code), markets), (Some(*ELSE), Some(sent())));
         // a bad half spoils the whole
         let short = &both[..both.len() - princess.name.as_str().len() - 20];
         let odd = [b"MT1G", &[block.len() as u8 + 1][..], &block, princess.write(&mut [0; WRITTEN])].concat();
         for bad in [short.to_vec(), odd, b"MT1G".to_vec(), b"MT1M".to_vec(), [b"MT1M", &block[..3]].concat()] {
             let (mut card, mut markets) = (None, None);
-            assert_eq!((super::take(&mut card, &mut markets, &bad), card, markets), (None, None, None), "{bad:?}");
+            assert_eq!((super::take(&mut card, &mut markets, &mut Offer::default(), &bad), card, markets), (None, None, None), "{bad:?}");
         }
     }
 }
