@@ -53,6 +53,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`ringtone`](apps/ringtone) | Your own call ringtone on the Watch 3 Pro, cut from a video or a sound on the iPhone (needs FMC Companion) |
 | [`coffee-ratio`](apps/coffee-ratio) | Grams of coffee and the brew ratio on the crown give the water to pour, in grams and fluid ounces |
 | [`lights-out`](apps/lights-out) | Every tap flips a light and its four neighbors: turn all 25 off, with a move count and the game kept |
+| [`ochre-wheel`](apps/ochre-wheel) | Spin a ring of earth pigments with the crown so each drop lands on its own color: 30 second rounds, rings of 4 to 6 colors, bests kept |
 | [`code-breaker`](apps/code-breaker) | Find a hidden code of four digits, 1 to 6, in eight tries: tap a digit to pick it, turn it with the crown |
 | [`double-up`](apps/double-up) | Slide and join matching tiles to keep doubling: tap toward a side, turn the crown back to undo, the game and best score kept |
 | [`kitchen-converter`](apps/kitchen-converter) | Cups, spoons, ounces, pounds and oven heat to metric and back, with the crown and two buttons |
