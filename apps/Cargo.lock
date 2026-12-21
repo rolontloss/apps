@@ -399,6 +399,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forty-forks"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "gemini-watch"
 version = "0.1.0"
 dependencies = [
