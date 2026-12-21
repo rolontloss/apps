@@ -62,6 +62,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`better-buy`](apps/better-buy) | Two packages, their prices and sizes: which one costs less for what you get, and by how many percent |
 | [`tip-and-split`](apps/tip-and-split) | The tip and what each person owes, shares rounded up to the cent; tip and party size are kept |
 | [`quiet-swarm`](apps/quiet-swarm) | A game you win by slowing your pulse: a swarm of bees flies wide at the heart rate you start with and lands on an almond branch as it drops |
+| [`night-lot`](apps/night-lot) | A tilt maze: roll a steel ball through six round mazes to the lamp at the center, with a best time for each |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
