@@ -2,9 +2,10 @@
 //! sound, converts it to the watch's sound format and writes it into this package before it sends it.
 //!
 //! The watch looks for all its sounds in one read-only folder, "/NAND:K/". When it opens, this app copies every
-//! sound to the writable storage, with the ringtone in place of the first ring, reads each copy back, and only then
-//! changes where the watch looks: one word in the sound manager's memory. Nothing in the firmware changes; a restart
-//! of the watch goes back to its own sounds, and FMC Companion switches it again when it connects.
+//! sound to the writable storage, with the ringtone in place of the call ring the watch's ring setting picks, reads
+//! each copy back, and only then changes where the watch looks: one word in the sound manager's memory. Nothing in
+//! the firmware changes; a restart of the watch goes back to its own sounds, and FMC Companion switches it again
+//! when it connects, for the package that told it the copies are in place.
 //!
 //! The Watch 3 Pro loader has no file service, so the app calls the firmware's own file functions, by their
 //! 1.0.1.77 addresses (cmf-watch-sdk wp2-core model.rs, WP3). Before any of that it checks the firmware's own
@@ -24,8 +25,11 @@ fn main() {}
 
 #[cfg(target_os = "none")]
 mod device {
-    use crate::sound::{self, DONE_FILE, OWN_FOLDER, PART_FILE, Path, RINGTONE_FILE, STOCK_FOLDER, STOCK_SOUNDS, checksum, path};
-    use cmf_wp2_app::{Api, BUTTON, PAUSE, RESUME, TOUCH_DOWN};
+    use crate::sound::{
+        self, DONE_FILE, Failure, OWN_FOLDER, PART_FILE, Path, SOUNDS, STOCK_FOLDER, SWITCH_OFF, State, checksum, path,
+        ring_file, ring_in_use,
+    };
+    use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::{C, SIZE, Surface, font};
     use core::mem::transmute;
 
@@ -64,6 +68,9 @@ mod device {
     /// takes at most the first 0xE00 (layout.rs). FMC Companion writes the same record here after a restart.
     const OWN_RECORD: u32 = 0x3871_ECC0 + 0xF80;
     const OWN_FOLDER_TEXT: u32 = OWN_RECORD + 0x10;
+    /// The call ring setting, 0 to 4 for ring1.act to ring5.act: setting 0x5A of the user block at 0x3800A370
+    /// (reader 0x100DBA9C, used at 0x100B4F8A). No menu of the watch changes it; it is kept across restarts.
+    const RING_SETTING: *const u8 = 0x3800_A3B2 as *const u8;
 
     const READ: u8 = 1;
     const WRITE: u8 = 2;
@@ -73,6 +80,8 @@ mod device {
 
     /// How often FMC Companion is told, in milliseconds, while the app is open.
     const TELL_AGAIN: u32 = 5000;
+    /// A touch that moves less than this, in pixels, is a tap; more is a swipe.
+    const TAP_SLOP: i32 = 24;
     const PIECE: usize = 1024;
     static mut PIECE_BUFFER: [u8; PIECE] = [0; PIECE];
 
@@ -133,55 +142,62 @@ mod device {
     }
 
     /// Writes a file under a working name, reads it back, and only then gives it its real name.
-    /// `next` fills the buffer and returns how much; 0 at the end, less than 0 for a failure.
-    fn store(api: &Api, name: &[u8], mut next: impl FnMut(&mut [u8]) -> i32) -> bool {
+    /// `next` fills the buffer and returns how much; 0 at the end, less than 0 for a failure to read the source.
+    fn store(api: &Api, name: &[u8], mut next: impl FnMut(&mut [u8]) -> i32) -> Result<(), Failure> {
         let buffer = unsafe { &mut *&raw mut PIECE_BUFFER };
         let part = path(OWN_FOLDER, PART_FILE);
         unlink(&part);
         let mut file = [0; 11];
         if !open(&mut file, &part, WRITE | CREATE) {
-            return false;
+            return Err(Failure::Write);
         }
-        let (mut length, mut sum, mut fine) = (0, 0, true);
+        let (mut length, mut sum, mut outcome) = (0, 0, Ok(()));
         loop {
             let count = next(buffer);
             if count <= 0 {
-                fine &= count == 0;
+                if count < 0 {
+                    outcome = Err(Failure::ReadStock);
+                }
                 break;
             }
             let piece = &buffer[..count as usize];
             sum = checksum(sum, piece);
             length += piece.len();
             if !write(&mut file, piece) {
-                fine = false;
+                outcome = Err(Failure::Write);
                 break;
             }
             api.event(0); // the loader stops an app that has not asked for events for 5 seconds
         }
-        fine &= sync(&mut file);
-        fine &= close(&mut file);
-        if !fine || measure(&part) != Some((length, sum)) {
+        if !sync(&mut file) | !close(&mut file) && outcome.is_ok() {
+            outcome = Err(Failure::Write);
+        }
+        if outcome.is_ok() && measure(&part) != Some((length, sum)) {
+            outcome = Err(Failure::Check);
+        }
+        if outcome.is_err() {
             unlink(&part);
-            return false;
+            return outcome;
         }
         let real = path(OWN_FOLDER, name);
         unlink(&real);
-        rename(&part, &real)
+        if rename(&part, &real) { Ok(()) } else { Err(Failure::Write) }
     }
 
-    fn copy_stock(api: &Api, name: &[u8]) -> bool {
+    fn copy_stock(api: &Api, name: &[u8]) -> Result<(), Failure> {
         let from = path(STOCK_FOLDER, name);
-        let Some(stock) = measure(&from) else { return false };
+        let stock = measure(&from).ok_or(Failure::ReadStock)?;
         if measure(&path(OWN_FOLDER, name)) == Some(stock) {
-            return true;
+            return Ok(());
         }
         let mut source = [0; 11];
         if !open(&mut source, &from, READ) {
-            return false;
+            return Err(Failure::ReadStock);
         }
-        let fine = store(api, name, |buffer| read(&mut source, buffer));
+        let outcome = store(api, name, |buffer| read(&mut source, buffer));
         close(&mut source);
-        fine && measure(&path(OWN_FOLDER, name)) == Some(stock)
+        outcome?;
+        if measure(&path(OWN_FOLDER, name)) == Some(stock) { Ok(()) } else { Err(Failure::Check) }
     }
 
     /// The ringtone that came with the app, with its checksum.
@@ -204,51 +220,68 @@ mod device {
         }
     }
 
-    fn saved_checksum() -> Option<u32> {
+    /// The call ring the watch plays now, 1 to 5.
+    fn ring_now() -> u8 {
+        ring_in_use(unsafe { RING_SETTING.read_volatile() })
+    }
+
+    /// The checksum and the ring of the last complete save.
+    fn saved() -> Option<(u32, u8)> {
         let mut file = [0; 11];
         if !open(&mut file, &path(OWN_FOLDER, DONE_FILE), READ) {
             return None;
         }
-        let mut bytes = [0; 4];
+        let mut bytes = [0; 5];
         let count = read(&mut file, &mut bytes);
         close(&mut file);
-        (count == 4).then(|| u32::from_le_bytes(bytes))
+        (count == 5).then(|| (u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]), bytes[4]))
     }
 
-    fn all_there(sound: &[u8], sum: u32) -> bool {
-        measure(&path(OWN_FOLDER, RINGTONE_FILE)) == Some((sound.len(), sum))
-            && STOCK_SOUNDS.iter().all(|name| {
+    /// The owner's sound in place of `ring`, every other sound as the watch keeps it.
+    fn all_there(sound: &[u8], sum: u32, ring: u8) -> bool {
+        SOUNDS.iter().all(|&name| {
+            let copy = measure(&path(OWN_FOLDER, name));
+            if name == ring_file(ring) {
+                copy == Some((sound.len(), sum))
+            } else {
                 let stock = measure(&path(STOCK_FOLDER, name));
-                stock.is_some() && stock == measure(&path(OWN_FOLDER, name))
-            })
+                stock.is_some() && stock == copy
+            }
+        })
     }
 
-    fn save_all(api: &Api, sound: &[u8], sum: u32) -> bool {
+    fn save_all(api: &Api, sound: &[u8], sum: u32, ring: u8) -> Result<(), Failure> {
         unlink(&path(OWN_FOLDER, DONE_FILE));
-        for name in STOCK_SOUNDS {
-            if !copy_stock(api, name) {
-                return false;
+        for name in SOUNDS {
+            if name != ring_file(ring) {
+                copy_stock(api, name)?;
             }
         }
         let mut rest = sound;
-        if !store(api, RINGTONE_FILE, |buffer| {
+        store(api, ring_file(ring), |buffer| {
             let count = rest.len().min(buffer.len());
             buffer[..count].copy_from_slice(&rest[..count]);
             rest = &rest[count..];
             count as i32
-        }) {
-            return false;
-        }
-        if !all_there(sound, sum) {
-            return false;
+        })?;
+        if !all_there(sound, sum, ring) {
+            return Err(Failure::Check);
         }
         let mut mark = Some(sum.to_le_bytes());
         store(api, DONE_FILE, |buffer| {
             mark.take().map_or(0, |bytes| {
                 buffer[..4].copy_from_slice(&bytes);
-                4
+                buffer[4] = ring;
+                5
             })
         })
+    }
+
+    /// Deletes every copy and the mark. The watch must already be back on its own sounds.
+    fn remove_all() {
+        for name in SOUNDS.iter().chain([&DONE_FILE, &PART_FILE]) {
+            unlink(&path(OWN_FOLDER, name));
+        }
     }
 
     /// Points the watch at the saved sounds. The record is complete before the one word that makes it count.
@@ -268,7 +301,7 @@ mod device {
     }
 
     /// The phone can switch back while this app is open.
-    fn is_on() -> bool {
+    fn switched_on() -> bool {
         unsafe { (SOUND_MANAGER as *const u32).read_volatile() == OWN_RECORD }
     }
 
@@ -277,6 +310,7 @@ mod device {
     }
 
     fn play_once() {
+        stop();
         let play: extern "C" fn(u32, u32) -> i32 = unsafe { transmute(PLAY_RING) };
         play(CALL_RING, 1);
     }
@@ -320,55 +354,172 @@ mod device {
         api.show();
     }
 
-    /// Tells FMC Companion how it went (`sound::report`).
-    fn tell_phone(api: &Api, on: bool, sum: u32) {
-        api.send(&sound::report(on, sum));
+    /// Where the app is, and what FMC Companion hears every few seconds.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Page {
+        /// Nothing to do: the state says why.
+        Stopped(State, Failure),
+        /// Saved; the state is On or Off.
+        Ready(u32, u8),
+        /// Asks before it deletes the copies.
+        Remove(u32, u8),
+        Removed(u32),
     }
 
-    fn set_up(api: &'static Api) -> Option<u32> {
+    fn report(page: Page) -> [u8; 9] {
+        match page {
+            Page::Stopped(state, failure) => sound::report(state, failure, 0, ringtone().map_or(0, |(_, sum)| sum)),
+            Page::Ready(sum, ring) | Page::Remove(sum, ring) => {
+                let on = switched_on() && ring_now() == ring;
+                sound::report(if on { State::On } else { State::Off }, Failure::None, ring, sum)
+            }
+            Page::Removed(sum) => sound::report(State::Removed, Failure::None, 0, sum),
+        }
+    }
+
+    fn draw(api: &'static Api, page: Page) {
+        match page {
+            Page::Stopped(State::Unsupported, _) => screen(api, &["Not", "supported"], WHITE, &[
+                "Ringtone works only on", "watch software 1.0.1.77.", "Press the button to leave.",
+            ]),
+            Page::Stopped(State::NotSaved, Failure::ReadStock) => screen(api, &["Not saved"], WHITE, &[
+                "The watch's own sounds", "couldn't be read. It kept", "its own ring. Restart the", "watch and open this again.",
+            ]),
+            Page::Stopped(State::NotSaved, Failure::Write) => screen(api, &["Not saved"], WHITE, &[
+                "The storage is full or busy.", "The watch kept its own ring.", "Restart the watch and", "open this again.",
+            ]),
+            Page::Stopped(State::NotSaved, _) => screen(api, &["Not saved"], WHITE, &[
+                "A copy read back wrong.", "The watch kept its own ring.", "Open this again to retry.",
+            ]),
+            Page::Stopped(..) => screen(api, &["No ringtone", "yet"], WHITE, &[
+                "Choose one in FMC Companion:", "Watch, then Ringtone.",
+            ]),
+            Page::Ready(_, ring) if switched_on() && ring_now() == ring => screen(api, &["Your ringtone", "is on"], ORANGE, &[
+                "Tap to hear it.", "Turn the crown to remove it.", "Press the button to leave.",
+            ]),
+            Page::Ready(..) => screen(api, &["Ringtone", "is off"], WHITE, &[
+                "The watch rings with its own", "ring. Tap to turn yours on.", "Turn the crown to remove it.",
+            ]),
+            Page::Remove(..) => screen(api, &["Remove", "ringtone?"], WHITE, &[
+                "Tap to delete the copied", "sounds and go back to the", "watch's own ring. Turn the", "crown to keep it.",
+            ]),
+            Page::Removed(_) => screen(api, &["Removed"], WHITE, &[
+                "The watch rings with its", "own ring. You can delete", "this app now.",
+            ]),
+        }
+    }
+
+    fn set_up(api: &'static Api) -> Page {
         if !known_firmware() {
-            screen(api, &["Not set up"], WHITE, &["This ringtone app needs", "another watch software version."]);
-            return None;
+            return Page::Stopped(State::Unsupported, Failure::None);
         }
         let Some((sound, sum)) = ringtone() else {
-            screen(api, &["No ringtone", "yet"], WHITE, &["Choose one in FMC Companion:", "Watch, then Ringtone."]);
-            return None;
+            return Page::Stopped(State::NoSound, Failure::None);
         };
-        screen(api, &["Saving your", "ringtone"], WHITE, &["Keep this open."]);
-        if saved_checksum() != Some(sum) || !all_there(sound, sum) {
+        let ring = ring_now();
+        if saved() != Some((sum, ring)) || !all_there(sound, sum, ring) {
+            screen(api, &["Saving your", "ringtone"], WHITE, &["Keep this open."]);
             // the watch must not look at files that are being replaced
             switch_off();
-            if !save_all(api, sound, sum) {
-                screen(api, &["Not saved"], WHITE, &["The watch kept its own ring.", "Close this and open it again."]);
-                tell_phone(api, false, sum);
-                return None;
+            if let Err(failure) = save_all(api, sound, sum, ring) {
+                return Page::Stopped(State::NotSaved, failure);
             }
         }
         switch_on();
-        screen(api, &["Your ringtone", "is on"], ORANGE, &["Tap to hear it.", "After a restart, open this", "or FMC Companion again."]);
-        tell_phone(api, true, sum);
-        Some(sum)
+        Page::Ready(sum, ring)
+    }
+
+    /// What a tap does on each page.
+    fn tapped(page: Page) -> Page {
+        match page {
+            Page::Ready(sum, ring) => {
+                if switched_on() && ring_now() == ring {
+                    play_once();
+                } else if ring_now() == ring {
+                    switch_on();
+                } else {
+                    // the ring setting changed since the save: the next open saves again
+                    return Page::Stopped(State::NotSaved, Failure::Check);
+                }
+                Page::Ready(sum, ring)
+            }
+            Page::Remove(sum, _) => {
+                stop();
+                switch_off();
+                remove_all();
+                Page::Removed(sum)
+            }
+            other => other,
+        }
     }
 
     fn main(api: &'static Api) -> i32 {
         api.own_back(true); // the loader must not stop the app while it writes
-        let ready = set_up(api);
-        if ready.is_some() {
-            play_once();
-        }
-        loop {
-            match api.event(TELL_AGAIN).map(|event| event.kind) {
-                Some(BUTTON) => break,
-                Some(TOUCH_DOWN) if ready.is_some() => play_once(),
-                Some(PAUSE) => while !matches!(api.event(u32::MAX).map(|event| event.kind), Some(RESUME | BUTTON)) {},
-                Some(_) => {}
-                // the phone may have connected only now
-                None => if let Some(sum) = ready { tell_phone(api, is_on(), sum) },
+        let mut page = set_up(api);
+        draw(api, page);
+        api.send(&report(page));
+        // where a touch went down, while it may still be a tap
+        let mut touch: Option<(i32, i32)> = None;
+        let mut inbox = [0u8; 8];
+        // what is on the screen: the page and whether the watch rings with the ringtone
+        let mut shown = (page, switched_on());
+        // the touch that opened the app waits in the queue while it saves: it is no tap on this screen
+        let mut waiting = None;
+        while let Some(event) = api.event(0) {
+            if !matches!(event.kind, TOUCH_DOWN | TOUCH_MOVE | TOUCH_UP) {
+                waiting = Some(event);
+                break;
             }
         }
-        if ready.is_some() {
-            stop();
+        loop {
+            match waiting.take().or_else(|| api.event(TELL_AGAIN)) {
+                None => {
+                    // the phone may have connected only now
+                    api.send(&report(page));
+                    continue;
+                }
+                Some(event) => match event.kind {
+                    BUTTON => break,
+                    TOUCH_DOWN => touch = Some((event.x.into(), event.y.into())),
+                    TOUCH_MOVE | TOUCH_UP => {
+                        let (x, y): (i32, i32) = (event.x.into(), event.y.into());
+                        if let Some((down_x, down_y)) = touch
+                            && ((x - down_x).abs() > TAP_SLOP || (y - down_y).abs() > TAP_SLOP)
+                        {
+                            touch = None;
+                        }
+                        if event.kind == TOUCH_UP && touch.take().is_some() {
+                            page = tapped(page);
+                        }
+                    }
+                    CROWN => {
+                        page = match page {
+                            Page::Ready(sum, ring) => Page::Remove(sum, ring),
+                            Page::Remove(sum, ring) => Page::Ready(sum, ring),
+                            other => other,
+                        }
+                    }
+                    MESSAGE => {
+                        if api.recv(&mut inbox) == Some(SWITCH_OFF) {
+                            stop();
+                            switch_off();
+                        }
+                        api.send(&report(page));
+                    }
+                    PAUSE => {
+                        while !matches!(api.event(u32::MAX).map(|event| event.kind), Some(RESUME | BUTTON)) {}
+                        draw(api, page);
+                    }
+                    _ => {}
+                },
+            }
+            if (page, switched_on()) != shown {
+                shown = (page, switched_on());
+                draw(api, page);
+                api.send(&report(page));
+            }
         }
+        stop();
         0
     }
 }
