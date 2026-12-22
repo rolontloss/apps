@@ -33,6 +33,9 @@ pub const JOINED_MAX: usize = PARTS_MAX * CHUNK_MAX;
 /// Text fields: the phone cuts them to this at a char boundary; also what one `api.text` call draws.
 pub const TEXT_MAX: usize = 64;
 
+mod audio;
+pub use audio::*;
+
 // statuses
 pub const OK: u8 = 0;
 /// Unknown method or bad args; `reminders.complete` for a reminder that is no longer open.
@@ -58,6 +61,7 @@ pub mod method {
     pub const WEATHER: u8 = 0x30;
     pub const HTTP_GET: u8 = 0x40;
     pub const HTTP_REQUEST: u8 = 0x41;
+    pub const AUDIO_TRANSCRIBE: u8 = 0x42;
     pub const NOTIFICATIONS: u8 = 0x50;
     pub const NOTIFY: u8 = 0x51;
     pub const STORAGE_GET: u8 = 0x60;
