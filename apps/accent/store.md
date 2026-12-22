@@ -12,11 +12,11 @@ color you picked in the watch face's editor, when the watch knows that face's co
 Any other color comes from your phone as a hex value, like `#22CFE0`. It shows up as Custom, the last stop on the
 crown, and stays there when you switch to another color.
 
-You can also pick from your phone. On the Accent page in FMC Companion's Apps tab, tap a color, or set your own
-with the color picker or a hex value. The page shows the color as the watch will draw it and how well it reads on
-black. The watch takes it the next time Accent opens, even when it is the color you picked there last time. A color
-you pick on the watch after that stays until you change it again. The page also shows the color the watch had when
-Accent was last open.
+You can also pick from your phone. In FMC Companion's Apps tab, open Accent, then Settings. Tap a color, or set your own
+with the color picker or a hex value. The page shows the color as the watch will draw it and how well it reads on black.
+The watch takes it the next time Accent opens, even when it is the color you picked there last time. A color you pick on
+the watch after that stays until you change it again. The page also shows the color the watch had when Accent was last
+open.
 
 ## Requirements
 
@@ -24,5 +24,5 @@ Accent was last open.
   instead. A custom color needs a loader with accent setting version 2; the first one keeps the palette only, and
   FMC Companion says so. Accent tries the custom color again each time it opens, so it applies once the loader is
   updated.
-- Picking from the phone needs **FMC Companion** with the Accent page (iOS). Without it, an `fmc://set` link with
-  `app=accent`, `key=accent` and a color's name or a hex value as `value` does the same.
+- Picking from the phone needs **FMC Companion** with settings pages (iOS and Android). Without it, an `fmc://set` link
+  with `app=accent`, `key=accent` and a color's name or a hex value as `value` does the same.
