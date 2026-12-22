@@ -31,6 +31,10 @@ Ask, don't guess. A package can mix them (`app-guide.md` section 3, "Widget" and
 - **Page** (`PAGE`): a full screen next to the face ("full-screen widget"). Branch on `api.on_page()` for a compact
   view. No `BUTTON` there, so the loop never returns on its own; `PAUSE` on swipe away, `RESUME` on return: draw
   nothing and run no motor in between, redraw time-dependent parts on `RESUME`.
+- **Watch face** (`FACE`, stub 27): the app replaces the stock face and runs as a page in the clock view. Call
+  `api.status_bar(false)` (it shows the time itself), handle `PAUSE`/`RESUME` as a page, and on `AOD` (`delta` 1)
+  draw a dim time-only frame, refreshed about once a minute, until `AOD` `delta` 0. `app-guide.md`, "Watch face";
+  `sdk/examples/face-clock`. Not in the simulator: emulator only.
 - **Phone/Mac link**: AGENTS.md, "Apps that talk to a phone". Only non-personal data on the channel. Name the
   companion under `## Requirements`.
 

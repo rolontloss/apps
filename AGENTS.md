@@ -21,8 +21,11 @@ installable app") is their manual; nothing below about the `Api` table, LVGL or 
   and the speaker (`audio_*`, "Audio") need the loader of 2026-11-21; the mic (`mic_*`) and the stock emoji
   (`emoji_read`) loader 6; `-22` on an older one. The simulator models files, audio and mic.
 - `.sdk/wp2-apps/docs/storage-inspection.md`: read-only device storage metadata and bounded scans; requires a loader with storage service v1. Probe with `Storage::open`, not the ABI minor. Installed icons use `Batch::installed_app_icon` with `IconSize`. The desktop simulator has no LVGL; verify icon rendering in QEMU. Optional `Storage::volume(partition_index)` reports a verified mounted volume; probe for support and keep partition reservations as the older-loader fallback. `/NAND2:` recording capacity is separate from app storage. This needs the loader containing the mounted-volume query, not a firmware/stub update.
+- `.sdk/wp2-apps/docs/ui-style.md`: how an app screen should look (native components, the Storage look, row and
+  glyph values); `apps/storage` is its reference app.
 - `apps/vibration-lab` (template, canvas), `apps/ui-gallery` (stock LVGL widgets), `apps/sky-hop` (a game): worked
-  examples. More in `.sdk/wp2-apps/sdk/examples` (`hello` and `herdr-agents` have a widget and a page).
+  examples. More in `.sdk/wp2-apps/sdk/examples` (`hello` and `herdr-agents` have a widget and a page, `face-clock`
+  is a watch face with AOD).
 
 **The SDK moves faster than the pin.** The owner publishes new loaders and stubs often, and the pinned docs only know
 what existed at `WP2_APPS_REV`. Before telling anyone the watch can't do something, look at what is newer:
@@ -42,7 +45,7 @@ the app (~10 KiB, any loader, in the simulator too), measured in pixels. The 16 
 `cmf_wp2_ui::text` is for pixel-art looks only. From loader 7 a status bar (the time, GPS bars) sits centred at
 y = 4, about 72 px wide, over every app: keep titles clear of the top ~30 px (`abi-1.4.md`, "Status bar").
 
-The current SDK also provides `Api::touch_moves`, `TOUCH_MOVE`, `Api::status_bar` and `Api::swipe_back`; probe their return values on older loaders (see `docs/abi-1.4.md`). `accent::Accent::open` probes the optional face-accent service; keep an app palette fallback (see `docs/accent-color.md`). WP3 loaders now provide GPS, heart rate and phone media; `Class::Music` remains unsupported there. LVGL bitmap assets can opt into RGB565+alpha using `Batch::set_image_alpha`; use the standard bitmap generator (see `docs/bitmap-assets.md`). These SDK additions do not install a new loader or change firmware.
+The current SDK also provides `Api::touch_moves`, `TOUCH_MOVE`, `Api::status_bar` and `Api::swipe_back`; probe their return values on older loaders (see `docs/abi-1.4.md`). `accent::Accent::open` probes the optional face-accent service; keep an app palette fallback (see `docs/accent-color.md`). To draw in the user's accent, call `accent::accent_or_stock(api)` once per screen or on `RESUME`: it answers the watch-wide accent setting (Follow face, one of eight colors, or a custom one; loader of 2026-12-18) and falls back to `stock::ACCENT` on any older loader. `Accent::get`/`set`/`set_rgb` read and change the setting (picker apps only; `set_rgb` needs a loader newer than 2026-12-18), `accent::on_accent(rgb)` picks black or white text on an accent fill. WP3 loaders now provide GPS, heart rate and phone media; `Class::Music` remains unsupported there. LVGL bitmap assets can opt into RGB565+alpha using `Batch::set_image_alpha`; use the standard bitmap generator (see `docs/bitmap-assets.md`). These SDK additions do not install a new loader or change firmware.
 
 **Both watches, one package.** Every app runs on the Watch Pro 2 and the Watch 3 Pro. A call the watch can't do
 answers `-95` (`cmf_wp2_app::E_UNSUPPORTED`) on loaders built from cmf-watch-sdk #65 on: on the Watch 3 Pro the music tile, audio,
@@ -50,12 +53,20 @@ mic, files (`file_*`, `emoji_read`) and memory arenas; on the Watch Pro 2 the gy
 as "not on this watch" and hide the feature; older loaders answer `-22` or `-19` for the same. Only an app that has
 nothing to show without one watch's calls declares it: `app_features!(flags, cmf_wp2_app::MODEL_WP2)` (or
 `MODEL_WP3`); the store, FMC Companion, `wp2apps install` and the loader then keep it off the other watch. Don't
-tag an app that merely loses a feature. SDK `docs/abi-1.4.md`, "Watch models".
+tag an app that merely loses a feature. SDK `docs/abi-1.4.md`, "Watch models". On the Watch 3 Pro every installed
+app also gets its own row at the top of the stock app list (stub 21), and the watch takes 24 apps instead of 16
+(stub 26 with its loader; the Watch Pro 2 stays at 16). Neither needs app code.
 
 Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
 events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).
 Stub 15 lets the owner install an emoji pack for notifications; `emoji_read` reads that pack when one is installed
 (SDK `docs/emoji.md`).
+
+Watch faces: `crates/face-kit` composes a dial row by row (shapes, big digits, curved labels, the digit roll of figOS), each
+pixel written once, so a full redraw doesn't flicker. Its `bake-type` turns an open font into the app's digits and labels.
+Its `FACE` and `AOD` are copies of `cmf_wp2_app::FACE` and `cmf_wp2_app::AOD` (same values) from before the pin had
+them; new code takes the SDK's. Worked examples: `apps/horizon`, `apps/stagger`; the plain LVGL one is the SDK's
+`face-clock`. What a face must do: "Watch face" in the table below.
 
 ## What an app can be
 
@@ -67,11 +78,15 @@ One package can offer several of these; ask which the owner wants before buildin
 | Widget card | `app_features!(WIDGET)`; `api.widget(title, value)` stores text (23 B / 39 B, `\n` = 2nd line) the stub draws on a 344×166 card left of the face. A NAND write: on change, never per frame. A tap opens the app | 2026-11-15 |
 | Columns card | the same tile in the layout of the stock weather-by-hour card: `api.widget_columns(&[Column])`, 1-4 columns of caption, icon, value (text ≤ 9 B). Icons: `widget-icons/NN-name.svg` (40×40, ≤ 16, index = file name order), packed by `make build`. `-22` = this watch can't: write `api.widget` instead and don't retry per tick. `app-guide.md`, "Columns card" | stub 10 and its loader (merged, not yet released) |
 | Page | `app_features!(PAGE)`: the app is a whole screen next to the face. `api.on_page()` is `true` there; no `BUTTON` (the app never exits itself), swipe away = `PAUSE`, back = `RESUME` | 2026-11-15 |
+| Watch face | `app_features!(FACE)`: the app replaces the stock face. It runs as a page does, in the clock view: `api.on_page()` is `true`, no `BUTTON` (the crown press stays the watch's), swipe to the cards = `PAUSE`, back = `RESUME`; every way home lands on it. It shows the time itself, so call `api.status_bar(false)`. With the watch's AOD setting on, screen-off keeps the panel lit and sends `AOD` (`delta` 1): draw a dim, time-only frame (few lit pixels), then redraw about once a minute; `AOD` with `delta` 0 = awake, full face again. AOD off: the screen just goes dark. One face app at a time; deleting it (or a missing package, or a loader that doesn't load) gives the stock face back. `app-guide.md`, "Watch face"; example `face-clock` in the SDK, `apps/horizon`, `apps/stagger` here | FMC or Cinder stub 27 + loader 2026-12-21-ca1811a |
+| Crown double press | nothing in the app: the user picks any installed app in the stock Settings → "Double press", and two crown presses within 400 ms start it as a widget tap does. Deleting the app clears the pick | stub 25 and a loader with the picker (2026-12-21-ca1811a has both) |
 | Phone or Mac link | `send`/`recv`, `MESSAGE`: section "Apps that talk to a phone" below | 2026-11-13 for K |
 | Phone services | calendar, reminders, location, weather, HTTP, notifications, media, a notification on the phone, storage, background jobs, from FMC Companion over `R1` messages (`crates/companion-rpc`): "FMC Companion" below | 2026-11-13 for K |
 
 The user adds a widget or a page on the watch: long press on the app's row in Apps → "Add widget" / "Add page".
-Details: `app-guide.md`, "Widget" and "Page". A "full-screen widget" means a page.
+A face the same way: long press → "Watch face" (the row then says "Is the watch face"; the same row gives the stock
+face back). Details: `app-guide.md`, "Widget", "Page" and "Watch face". A "full-screen widget" means a page. A
+package with `FACE` installs on any loader; an older one just doesn't offer "Watch face".
 
 ## Memory and direct display
 
@@ -101,7 +116,8 @@ make build APP=my-app    # target/my-app.wp2app
 make check               # store.toml / store.md
 ```
 
-- **The simulator has no LVGL** (`lv_submit` returns `-95`), no widget card of either kind and no page (`on_page()` is `false`). An
+- **The simulator has no LVGL** (`lv_submit` returns `-95`), no widget card of either kind, no page and no watch face
+  (`on_page()` is `false`, no `AOD` event): a face is checked in the emulator (the SDK's `tests/test_face_app_e2e.py`). An
   LVGL app is tested by host tests of its batch builder (each batch validates against the loader's checker) and in
   the emulator. Pick canvas (`cmf-wp2-ui`) when the simulator matters more than stock widgets: `app-guide.md`,
   "LVGL or `cmf-wp2-ui`?".
