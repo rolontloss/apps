@@ -1,7 +1,7 @@
 # Contributing
 
 One app per pull request, in `apps/<name>/`. A PR that changes an app raises its `version` in `store.toml`; CI
-checks that, and builds and tests the app.
+checks that, and builds and tests the app. The one exception is a change to `settings.html` alone.
 
 A review checks:
 
@@ -15,6 +15,13 @@ A review checks:
   cmf-watch-utils (AGPL-3.0).
 - **The listing tells the truth.** `store.md` says what the app does and what it needs (`## Requirements`). An app
   is listed as soon as it is merged, so merge it when it's ready.
+- **Its settings page is safe.** `settings.html` ([docs/companion.md](docs/companion.md), "A settings page") goes live
+  with the merge, with no build or release after it, so read all of it. One readable file: no minified or encoded code,
+  nothing loaded from elsewhere. Tokens and passwords go to `fmc.setHeader`, for the host the user typed, never to
+  `fmc.set`; the page says that what it saves crosses Bluetooth. Its keys and limits match the watch's parser, and an
+  error says what to fix. It was opened in light and dark.
+- **It looks like the watch.** Screens are stock LVGL components in the look of `apps/storage`
+  ([docs/ui-style.md](docs/ui-style.md)); a drawn canvas only where the screen is a drawing (games, sketching, maps).
 - **It was run.** In the emulator or on your own watch; say which in the PR, with a screenshot.
 
 Contributions are MIT-licensed, like the rest of the repository.

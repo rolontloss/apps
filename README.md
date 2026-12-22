@@ -39,7 +39,8 @@ channel, budgets. The apps here are worked examples of it.
   resolved next to it. Style: [docs/app-icons.md](https://github.com/cmf-tech-community/cmf-watch-sdk/blob/main/docs/app-icons.md).
 - `widget-icons/NN-name.svg` (40×40 viewBox, optional, at most 16) are the icons of a columns widget card (patched
   firmware stub 10); the build packs them behind the app, and their order in the file name is the index the app uses.
-- Use the system font and the stock look, not LVGL's defaults.
+- Use the system font and the stock look, not LVGL's defaults: native LVGL components in the look of
+  [`apps/storage`](apps/storage), as [docs/ui-style.md](docs/ui-style.md) describes.
 
 ### In the emulator or on a watch
 
@@ -96,6 +97,8 @@ Only through a pull request that raises the app's `version`:
 1. **Pull request.** CI fails if an app's files changed but its `version` didn't go up from `main` (a version never
    goes down; a new app can start anywhere). It builds and tests every app the PR touches and attaches the packages
    to the run as the `store-apps` artifact; try yours before asking for a review.
+   A change to `settings.html` alone needs no new version and builds nothing: FMC Companion reads that page from
+   `main` ([docs/companion.md](docs/companion.md)).
 2. **Merge to `main`.** CI publishes every app whose `version` is above the store's (or that the store hasn't got),
    so one a failed run missed goes out with the next merge. Nothing else publishes: not a rebuild, not an SDK bump,
    not a `store.md` edit without a new version.
@@ -119,7 +122,7 @@ figos/<id>/
   <id>.c        FIG_APP("<id>", "Name", "RRGGBB", "icon"); then the callbacks (figos_app.h)
   store.toml    the listing, as for any app
   store.md      the app page; `## Requirements` says it needs the figOS firmware
-  icon.svg      the store's icon (96x96 viewBox); on the watch figOS draws the manifest's icon
+  icon.svg      the store's icon (96x96 viewBox); on the watch figOS draws FIG_ICON's artwork, else the manifest's icon
 ```
 
 - The id is the folder's name and the store's key: 1–15 lowercase letters, digits, `-` and `_`, and not the name of
