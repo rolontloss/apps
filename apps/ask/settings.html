@@ -1,0 +1,68 @@
+<title>Ask</title>
+<style>
+  body { margin: 16px }
+  form, label { display: grid; gap: 16px }
+  label { gap: 6px; font-size: 15px }
+  input, button { font: inherit; box-sizing: border-box; width: 100%; min-height: 46px; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  button { border: 0; background: #0068d6; color: #fff }
+  button[type=button] { background: #8883; color: inherit }
+  button:disabled { opacity: .5 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+  output { font-weight: 600 }
+</style>
+<form id="form" novalidate>
+  <label>Anthropic API key
+    <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+  </label>
+  <button id="save" disabled>Save</button>
+  <button id="remove" type="button" hidden>Remove the key</button>
+  <output id="note"></output>
+  <p>Ask sends your questions to Claude with this key. Make one at console.anthropic.com, under API keys. Your phone
+    keeps it and never sends it to the watch. Anthropic bills your account for what you ask.</p>
+  <p>The watch needs a Groq key too, to turn your voice into text. Go back to Ask's page here, open Groq API key under
+    Groq Transcription and paste it there. Make one at console.groq.com, under API Keys.</p>
+  <p>Then ask your first question on the watch. When your phone asks, allow Groq Transcription and api.anthropic.com
+    for Ask on its page here.</p>
+</form>
+<script>
+  // What the watch's request needs (src/claude.rs): the key and the API version, as headers for this host.
+  const HOST = "api.anthropic.com"
+  const VERSION = "2026-10-21"
+  const WHY = {
+    invalid: "Your phone can't store this. Copy the key again.",
+    full: "This app's storage on the phone is full.",
+  }
+
+  const saved = async () => (await fmc.headers(HOST)).some(n => n.toLowerCase() == "x-api-key")
+
+  const load = async () => {
+    const has = await saved()
+    key.placeholder = has ? "Saved" : "sk-ant-..."
+    remove.hidden = !has
+    save.disabled = false
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      const k = key.value.trim()
+      if (!k) throw new Error("Paste your API key first.")
+      if (!/^sk-ant-[A-Za-z0-9_-]{20,200}$/.test(k)) throw new Error("This doesn't look like an Anthropic API key. They start with sk-ant-.")
+      await fmc.setHeader(HOST, "x-api-key", k)
+      await fmc.setHeader(HOST, "anthropic-version", VERSION)
+      key.value = ""
+      await load()
+      note.textContent = "Saved. Now add your Groq key on Ask's page, then ask a question on the watch."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+
+  remove.onclick = async () => {
+    try {
+      await fmc.setHeader(HOST, "x-api-key", "")
+      await load()
+      note.textContent = "Key removed. Ask can't answer until you add one."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>
