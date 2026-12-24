@@ -96,6 +96,42 @@ pub fn note(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
     Ok(l)
 }
 
+/// Text to read in a list, white, wrapped, as high as its text: an answer, a message's body. At most 128 bytes a
+/// paragraph; a longer text is several. Black behind it, so it covers the time when it scrolls up, as cards do.
+/// Returns the label.
+pub fn paragraph(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let o = plain(b, parent, CONTENT)?;
+    b.style(o, Prop::BgColor, 0, BLACK)?;
+    b.style(o, Prop::BgOpa, 0, 255)?;
+    let l = label(b, o, text, WHITE)?;
+    b.size(l, CARD_W - 2 * TEXT_X, CONTENT)?;
+    b.align(l, Align::TopLeft, TEXT_X as i16, 0)?;
+    Ok(l)
+}
+
+/// Side of a [`message`]'s circle.
+pub const MESSAGE_ICON: i32 = 96;
+
+/// The empty state for the top of a list that has rows under it (an error with Try again and Back): a grey circle
+/// with a glyph, white text centred under it. [`empty`] is the same on a layer. Returns the text's label.
+pub fn message(b: &mut Batch, parent: Obj, g: Glyph, text: &str) -> Result<Obj, LvError> {
+    let o = plain(b, parent, CONTENT)?;
+    b.style(o, Prop::PadRow, 0, 16)?;
+    b.flex(o, Flow::Column, FlexAlign::Start, FlexAlign::Center, FlexAlign::Center)?;
+    let c = b.create(Class::Obj, o)?;
+    b.size(c, MESSAGE_ICON, MESSAGE_ICON)?;
+    clear_pads(b, c)?;
+    b.style(c, Prop::Radius, 0, stock::CIRCLE)?;
+    b.style(c, Prop::BgColor, 0, RAISED)?;
+    b.style(c, Prop::BgOpa, 0, 255)?;
+    b.flags(c, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    icon(b, c, g, RAISED, ICON)?;
+    let l = label(b, o, text, WHITE)?;
+    b.size(l, ASK_W, CONTENT)?;
+    b.style(l, Prop::TextAlign, 0, 2)?;
+    Ok(l)
+}
+
 /// The new value when `e` says the user changed `o` (a slider's value, a roller's row).
 pub fn changed(e: &Event, o: Obj) -> Option<i32> {
     (e.kind == LV && e.x as u16 == o.0 && e.y == VALUE_CHANGED).then_some(i32::from(e.delta))
@@ -223,6 +259,10 @@ mod tests {
         submit(&mut b, "fact");
         note(&mut b, l, "Open FMC Companion on your phone to allow this.").unwrap();
         submit(&mut b, "note");
+        paragraph(&mut b, l, "Mount Everest is the tallest, at 8,849 meters above sea level.").unwrap();
+        submit(&mut b, "paragraph");
+        message(&mut b, l, Glyph::Alert, "Can't reach your phone. Open FMC Companion.").unwrap();
+        submit(&mut b, "message");
         let (_, s) = slider_row(&mut b, l, "Volume", "40", (0, 100, 40), ACCENT).unwrap();
         submit(&mut b, "slider_row");
         show(&mut b, page, false).unwrap();
