@@ -52,7 +52,7 @@ or when what's stored isn't one of the choices.
 | Component | Markup | Stored as |
 |---|---|---|
 | Text | `<input name="title" data-bytes="24">` | the text, trimmed |
-| Address | `<input type="url" name="url">` | an `https://` address without `#…`; user names and passwords are refused |
+| Address | `<input type="url" name="url">` | an `https://` address without `#…`; user names and passwords are refused, and so are hosts FMC Companion can't keep a token for yet: an IPv6 address, a name with `_` |
 | Secret | `<input type="password" data-header="Authorization" data-prefix="Bearer " data-for="url">` | nothing: it goes to `fmc.setHeader`. **It has no `name`** |
 | Number | `<input type="number" name="goal" min="1" max="99" value="8" inputmode="numeric">` | `8` |
 | Time | `<input type="time" name="at" value="09:00">` | `09:00`, always 24-hour |
@@ -70,6 +70,9 @@ or when what's stored isn't one of the choices.
 - An empty field deletes its key.
 - Secret: `data-for` names the address field its host comes from; for a fixed server use `data-host="api.example.com"`.
   A typed `Bearer ` isn't doubled. An empty field keeps the saved secret, and says "Saved".
+- The address and its secret are one save. The secret is set first; if a value then can't be stored, the values already
+  stored are put back and a secret for a new host is taken away again. When the address moves to another host, Save
+  asks for the secret again and removes the old host's; clearing the address removes it too.
 - Menu for more than about four choices, Choice for fewer.
 
 ## Buttons, facts and messages
