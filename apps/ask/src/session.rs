@@ -55,7 +55,7 @@ pub enum Fault {
     NoPhone,
     /// The phone is asking the user to allow voice for this app.
     AllowVoice,
-    /// Voice is off for this app, or it has no Groq key.
+    /// Speech Recognition is off for this app, or on the phone.
     VoiceOff,
     /// The companion has no `audio.transcribe`.
     UpdateCompanion,

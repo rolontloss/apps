@@ -19,10 +19,10 @@
   <output id="note"></output>
   <p>Ask sends your questions to Claude with this key. Make one at console.anthropic.com, under API keys. Your phone
     keeps it and never sends it to the watch. Anthropic bills your account for what you ask.</p>
-  <p>The watch needs a Groq key too, to turn your voice into text. Go back to Ask's page here, open Groq API key under
-    Groq Transcription and paste it there. Make one at console.groq.com, under API Keys.</p>
-  <p>Then ask your first question on the watch. When your phone asks, allow Groq Transcription and api.anthropic.com
-    for Ask on its page here.</p>
+  <p>Your phone turns what you say into text by itself. Your voice isn't uploaded or saved, and only the question's
+    text goes to Anthropic.</p>
+  <p>Then ask your first question on the watch. When your phone asks, allow Speech Recognition and api.anthropic.com
+    for Ask.</p>
 </form>
 <script>
   // What the watch's request needs (src/claude.rs): the key and the API version, as headers for this host.
@@ -52,7 +52,7 @@
       await fmc.setHeader(HOST, "anthropic-version", VERSION)
       key.value = ""
       await load()
-      note.textContent = "Saved. Now add your Groq key on Ask's page, then ask a question on the watch."
+      note.textContent = "Saved. Ask a question on the watch."
     } catch (e) { note.textContent = WHY[e.message] ?? e.message }
   }
 

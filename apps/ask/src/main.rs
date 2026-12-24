@@ -1,6 +1,6 @@
 //! Ask: hold the Ask card (or tap it, then Send), speak, and a short answer comes back in a few seconds, written for
-//! the round screen. The phone does the work: FMC Companion turns the speech into text (`audio.transcribe`, with the
-//! user's Groq key) and sends the question to the Claude Messages API (`http.request`, with the user's API key, which
+//! the round screen. The phone does the work: FMC Companion turns the speech into text on the phone itself
+//! (`audio.transcribe`, Apple's on-device recognizer; the audio never leaves the phone) and sends the question to the Claude Messages API (`http.request`, with the user's API key, which
 //! the settings page keeps on the phone). Follow up asks again with the last exchange as context; the last ten
 //! questions and answers stay on the watch; the widget card shows the last answer's first line.
 #![cfg_attr(target_os = "none", no_std, no_main)]
