@@ -221,9 +221,11 @@ again when the spec changes). `make test` runs it. Worked examples: `apps/calend
 | `phone.battery` | `0x70` | none | both | level and plugged |
 | `media.now_playing`, `media.control` | `0x80`, `0x81` | `media` | Android | the playing track; play/pause/next/previous |
 | `job.set`, `job.delete` | `0x90`, `0x91` | the job's request's | both | the phone runs a request every N min while the app is closed and `PUSH`es the result into its widget or start blob (stub 8, below) |
+| `home.rooms`, `home.controls`, `home.scenes` | `0xA0`-`0xA2` | `home` | iOS | the Home's rooms, one room's controls (state, level, range), the scenes; a head record first says whether the phone is live |
+| `home.set`, `home.scene` | `0xA3`, `0xA4` | `home`, `home.secure` | iOS | switch or set a control, run a scene; locks, garage doors, doors, windows need the watch's confirm. Send once: `UNKNOWN` (7) or no answer may still happen, `OPEN_PHONE` (6) waits for a tap on the phone |
 
-A method the phone's OS can't do answers `UNAVAILABLE` and `caps` never lists it: reminders on Android, notifications
-and media on iOS. Both companions implement every method. Only `calendar.events` is tried on a real watch; `reminders` and
+A method the phone's OS can't do answers `UNAVAILABLE` and `caps` never lists it: reminders and Home on Android,
+notifications and media on iOS. Both companions implement every method. Only `calendar.events` is tried on a real watch; `reminders` and
 `reminders.complete` ran in the emulator against a fake phone (`apps/reminders`), the rest have no watch app, so expect
 to find the first bugs.
 
@@ -236,7 +238,8 @@ How it works and what it can't do:
 - The watch pulls: the phone answers the running app only, and nothing is pushed to a closed app (except a job's
   result, stub 8). Replies carry no link-level request id: ignore replies whose `id` is not your latest.
 - Statuses: 0 `OK`, 1 `BAD_REQUEST`, 2 `DENIED` (the user said no, or the OS permission is off), 3 `UNAVAILABLE`
-  (no fix, no network, timeout, not on this OS), 4 `ASK`, 5 `TOO_LARGE`. No answer at all (phone asleep, out of range,
+  (no fix, no network, timeout, not on this OS), 4 `ASK`, 5 `TOO_LARGE`, and for Home's writes 6 `OPEN_PHONE` and
+  7 `UNKNOWN`. No answer at all (phone asleep, out of range,
   companion not running, often on iOS): show the cached copy from `store` and ask again after 3 s, then less often.
 - **Allow on your phone.** Grants are per app package. The first call of a method returns `ASK` and the phone posts a
   notification (once a day per app and cap); show "Allow … in FMC Companion on your phone" and ask again every ~10 s.
