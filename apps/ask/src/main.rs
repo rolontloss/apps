@@ -165,7 +165,7 @@ mod device {
                 match want {
                     Shown::Home => self.ui.home(b, lv, clock, self.h, self.accent)?,
                     Shown::Listening => self.ui.listening(b, lv, clock, self.accent)?,
-                    Shown::Thinking => self.ui.thinking(b, lv, clock, self.s.question.as_str())?,
+                    Shown::Thinking => self.ui.thinking(b, lv, clock, self.s.question.as_str(), self.accent)?,
                     Shown::Answer => self.ui.answer(b, lv, clock, self.s, self.accent)?,
                     Shown::Error => self.ui.error(b, lv, clock, self.s.fault, self.accent)?,
                 }

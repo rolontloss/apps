@@ -125,7 +125,7 @@ fn every_screen_builds_within_the_budget() {
         ui.listening_update(&mut b, i > 0, *lvl, i as u32 * 900, accent).unwrap();
         b.submit(&lv).unwrap();
     }
-    ui.thinking(&mut b, &lv, &mut clock, "...").unwrap();
+    ui.thinking(&mut b, &lv, &mut clock, "...", accent).unwrap();
     for step in 0..4 {
         ui.thinking_update(&mut b, "What is the tallest mountain in the whole world, and how tall is it?", step).unwrap();
         b.submit(&lv).unwrap();
