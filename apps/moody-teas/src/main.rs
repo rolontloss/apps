@@ -39,10 +39,7 @@ mod device {
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
     cmf_wp2_app::bitmaps!();
-    /// The widget is a card of its own, the full size, on a watch that has one (the SDK's `WIDGET_FULL`, newer than
-    /// the SDK this repository pins).
-    const WIDGET_FULL: u8 = 4;
-    cmf_wp2_app::app_features!(WIDGET | PAGE | WIDGET_FULL);
+    cmf_wp2_app::app_features!(WIDGET | PAGE);
 
     /// Time to find the scanner at the register, or to pick a tea.
     const AWAKE_MS: u32 = 30_000;
