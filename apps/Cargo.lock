@@ -700,6 +700,7 @@ dependencies = [
  "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
+ "time-of-day",
 ]
 
 [[package]]
