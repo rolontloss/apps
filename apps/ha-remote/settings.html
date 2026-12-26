@@ -1,0 +1,426 @@
+<title>Home Assistant</title>
+<!-- The watch's rules are in src/bridge.rs: URL_KEY and URL_MAX for the address; PICK_KEYS, PICKS_PER_KEY, parse_pick
+     and valid_entity for the controls, one line each: entity|kind|favorite|icon|section|name. -->
+<form>
+  <section>
+    <h2>Home Assistant</h2>
+    <div>
+      <label>Address <input type="url" name="ha.url" placeholder="https://home.example.net"></label>
+      <label>Long-lived access token <input type="password" data-header="Authorization" data-prefix="Bearer " data-for="ha.url"></label>
+    </div>
+    <p>The address you open Home Assistant at. Make the token in Home Assistant: open your profile, then Security,
+      then Long-lived access tokens.</p>
+  </section>
+  <div id="picks"></div>
+  <section>
+    <h2>Add a control</h2>
+    <div>
+      <label>Entity <select id="entity"><option value="">Tap Load my entities first</option></select></label>
+      <label>Or type its entity id <input id="typed" placeholder="light.kitchen" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    </div>
+    <p id="room">Up to 10 controls, in the order you give them. Up to 5 favorites go on the page next to the watch face
+      and on the widget card. With nothing picked, the watch shows the entities that have the label watch instead,
+      which works only with an administrator's token.</p>
+  </section>
+  <button type="button" id="load">Load my entities</button>
+  <button type="button" id="add">Add this entity</button>
+  <input type="hidden" name="ha.p1">
+  <input type="hidden" name="ha.p2">
+  <button>Save</button>
+</form>
+<!-- kit: the shared look and Save of every settings page, docs/settings.md. Don't edit it here: `make settings` writes it -->
+<style>
+  :root {
+    --back: #f2f2f7; --card: #fff; --ink: #18181b; --quiet: #6b6b70; --line: #18181b24; --fill: #e5e5ea; --bad: #dc2626; --good: #15803d;
+    --accent: #ffc700; --on-accent: #1c1c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --back: #000; --card: #1c1c1e; --ink: #ececec; --quiet: #9a9aa0; --line: #ececec24; --fill: #2c2c2e; --bad: #f87171; --good: #34d399 }
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 16px 16px 40px; background: var(--back); color: var(--ink); -webkit-text-size-adjust: 100%; overflow-wrap: anywhere }
+  form, form > div { display: grid; gap: 24px }
+  form { max-width: 560px; margin: auto }
+  h2 { margin: 0 16px 6px; font-size: 13px; font-weight: 500; color: var(--quiet); text-transform: uppercase }
+  p, output { display: block; margin: 6px 16px 0; font-size: 13px; line-height: 1.4; color: var(--quiet) }
+  section > div { border-radius: 12px; background: var(--card); overflow: hidden }
+  section > div > * + * { border-top: 1px solid var(--line) }
+  section > div > p { margin: 0; padding: 13px 16px; font-size: 17px; line-height: 22px; color: var(--ink) }
+  label { display: grid; gap: 4px; padding: 11px 16px; font-size: 13px; color: var(--quiet) }
+  label:first-child { border-radius: 12px 12px 0 0 }
+  label:last-child { border-radius: 0 0 12px 12px }
+  label:only-child { border-radius: 12px }
+  label:focus-within { box-shadow: inset 0 0 0 2px var(--accent) }
+  label:has([aria-invalid]) { box-shadow: inset 0 0 0 2px var(--bad) }
+  input, select, textarea, button { font: inherit; font-size: 17px; color: var(--ink) }
+  input, select, textarea { appearance: none; width: 100%; min-width: 0; min-height: 26px; margin: 0; padding: 0; border: 0; border-radius: 0; outline: 0; background: none; text-align: start }
+  ::placeholder { color: var(--quiet); opacity: .7 }
+  textarea { resize: none; line-height: 1.5; field-sizing: content }
+  select { padding-right: 20px; background: no-repeat right center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E") }
+  option { color: initial }
+  label:has([type=checkbox], [type=radio], [type=color]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: 17px; color: var(--ink) }
+  [type=checkbox] { flex: none; width: 51px; height: 31px; border-radius: 16px; background: var(--fill); transition: background .15s }
+  [type=checkbox]::before { content: ""; display: block; width: 27px; height: 27px; margin: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: translate .15s }
+  [type=checkbox]:checked { background: var(--accent) }
+  [type=checkbox]:checked::before { translate: 20px }
+  [type=radio] { flex: none; order: 1; width: 18px; height: 26px }
+  [type=radio]:checked::before { content: ""; display: block; width: 7px; height: 14px; margin: 3px 5px; border: solid var(--ink); border-width: 0 2.5px 2.5px 0; rotate: 45deg }
+  [type=color] { flex: none; width: 44px; height: 31px }
+  [type=color]::-webkit-color-swatch-wrapper { padding: 0 }
+  [type=color]::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 8px }
+  [type=range] { height: 30px; background: linear-gradient(var(--fill) 0 0) center / 100% 4px no-repeat }
+  [type=range]::-webkit-slider-thumb { appearance: none; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0006 }
+  label:has(b) { grid-template-columns: 1fr auto }
+  label b { font-weight: 400; color: var(--ink) }
+  b ~ [type=range] { grid-column: 1 / -1 }
+  button { width: 100%; min-height: 50px; padding: 12px 16px; border: 0; border-radius: 25px; background: var(--accent); color: var(--on-accent); font-weight: 600 }
+  button[type=button] { background: var(--card); color: var(--ink); font-weight: 400 }
+  button.main { background: var(--accent); color: var(--on-accent); font-weight: 600 }
+  button.delete { color: var(--bad) }
+  button:active { opacity: .7 }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+  :disabled { opacity: .5 }
+  summary { padding: 6px 16px; color: var(--quiet) }
+  details > * + * { margin-top: 16px }
+  form > p, form > output { margin-top: 0 }
+  output { font-size: 15px; color: var(--good) }
+  output.bad { color: var(--bad) }
+  output:empty, [hidden] { display: none !important }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+<script>
+  // Loads every field with a `name` from the storage key of that name, and on Save checks them all, then stores them.
+  const settings = (() => {
+    const WHY = {
+      invalid: "Your phone can't store this: it holds characters it doesn't take.",
+      token: "That looks like a token. Put it in the field for the token.",
+      full: "This app's storage on the phone is full.",
+      denied: "Not allowed. You can allow these requests on the app's page.",
+      failed: "No answer. Check the address and your phone's internet connection.",
+    }
+    const check = {}, first = {}
+    let ready = false
+    const all = s => [...document.querySelectorAll(s)]
+    const bytes = s => new TextEncoder().encode(s).length
+    const form = () => document.querySelector("form")
+    const stored = () => all("form [name]").reduce((m, f) => m.set(f.name, [...m.get(f.name) ?? [], f]), new Map())
+    const secrets = () => all("form [data-header]")
+    const title = f => f.labels?.[0]?.firstChild?.textContent.trim() || f.name
+    const fail = (text, field) => { throw Object.assign(new Error(text), { field }) }
+    const say = (text, bad) => {
+      const o = document.querySelector("form output")
+      o.className = bad ? "bad" : ""
+      o.textContent = text
+    }
+    const tooLong = (f, max) => fail(`“${title(f)}” is too long for the watch: at most ${max} English letters or ${max >> 1} Cyrillic ones.`, f)
+
+    const address = f => {
+      let u
+      try { u = new URL(f.value.trim()) } catch { fail("This isn't an address. It starts with https://", f) }
+      if (u.protocol != "https:") fail("The address must start with https://", f)
+      // FMC Companion keeps a token for a host of a-z 0-9 . - only, as DNS does
+      if (u.hostname.startsWith("[")) fail("FMC Companion can't use an IPv6 address yet. Use the host's name or its IPv4 address.", f)
+      if (u.hostname.includes("_")) fail("FMC Companion can't use a host name with _ in it yet. Use another name for the host, or its IP address.", f)
+      if (u.hostname.length > 253 || !u.hostname.split(".").every(l => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)))
+        fail("The address needs a host name, such as example.net.", f)
+      if (u.username || u.password) fail("Take the user name and password out of the address: it goes over Bluetooth.", f)
+      u.hash = ""
+      return u.href
+    }
+    const lines = f => {
+      const max = +f.dataset.lines, each = +f.dataset.bytes || 512
+      const items = f.value.split("\n").map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean)
+      if (items.length > max) fail(`The watch takes up to ${max} lines. You have ${items.length}.`, f)
+      const long = items.find(s => bytes(s) > each)
+      if (long) fail(`Too long for the watch: “${long}”. At most ${each} English letters or ${each >> 1} Cyrillic ones.`, f)
+      return items.join("\n")
+    }
+    const read = fs => {
+      const f = fs[0], v = f.validity
+      if (f.type == "radio") return fs.find(r => r.checked)?.value ?? ""
+      if (f.type == "checkbox") return f.checked ? f.value : f.dataset.off ?? "0"
+      if (v.badInput) fail(`“${title(f)}” must be a number.`, f)
+      if (f.required && !f.value.trim()) fail(`Fill in “${title(f)}”.`, f)
+      if (v.rangeUnderflow || v.rangeOverflow) fail(`“${title(f)}” must be from ${f.min || "any number"} to ${f.max || "any number"}.`, f)
+      if (v.stepMismatch) fail(`“${title(f)}” can't be ${f.value}.`, f)
+      if (v.patternMismatch) fail(f.title || `“${title(f)}” doesn't look right.`, f)
+      if (f.dataset.lines) return lines(f)
+      return f.type == "url" && f.value.trim() ? address(f) : f.value.trim()
+    }
+    // a stored value the field can't show leaves the page's own default
+    const write = (fs, v) => {
+      const f = fs[0]
+      if (f.type == "radio") return fs.forEach(r => r.checked = fs.some(x => x.value == v) ? r.value == v : r.defaultChecked)
+      if (f.type == "checkbox") return void (f.checked = v == null ? f.defaultChecked : v == f.value)
+      f.value = v ?? first[f.name]
+      if (v != null && f.value != v && !f.dataset.lines) f.value = first[f.name]
+    }
+    const show = f => { const b = f.labels[0].querySelector("b"); if (b) b.textContent = f.value + (f.dataset.unit ?? "") }
+    const hostOf = url => { try { return new URL(url).hostname } catch { return "" } }
+    const host = f => f.dataset.for ? hostOf(document.getElementsByName(f.dataset.for)[0]?.value ?? "") : f.dataset.host
+    const has = async (h, f) => !!h && (await fmc.headers(h)).some(n => n.toLowerCase() == f.dataset.header.toLowerCase())
+
+    const load = async () => {
+      const kept = await Promise.all([...stored()].map(async ([key, fs]) => [fs, await fmc.get(key)]))
+      kept.forEach(([fs, v]) => write(fs, v))
+      all("[type=range]").forEach(show)
+      for (const f of secrets()) {
+        f.value = ""
+        f.placeholder = await has(host(f), f) ? "Saved" : "Not set"
+      }
+      ready = true
+      return kit.loaded?.()
+    }
+
+    const save = async () => {
+      const values = [...stored()].map(([key, fs]) => {
+        let v = read(fs)
+        try { v = check[key]?.(v) ?? v } catch (e) { fail(e.message, fs[0]) }
+        const max = +fs[0].dataset.bytes || 512
+        if (!fs[0].dataset.lines && bytes(v) > max) tooLong(fs[0], max)
+        if (bytes(v) > 512) fail("This is too much for the watch: 512 bytes at most.", fs[0])
+        return [key, v, fs]
+      })
+      // the address and its token are one save: a token for a new host first, then the values (put back if one
+      // fails), and last the old host's token goes, so the phone never keeps a token for an address no longer saved
+      const before = new Map(await Promise.all(values.map(async ([key]) => [key, await fmc.get(key)])))
+      const heads = [], drops = []
+      for (const f of secrets()) {
+        const pre = f.dataset.prefix ?? "", v = f.value.trim(), url = values.find(([k]) => k == f.dataset.for)?.[1]
+        const now = f.dataset.for ? hostOf(url) : f.dataset.host, was = f.dataset.for ? hostOf(before.get(f.dataset.for)) : now
+        const had = await has(was, f)
+        if (had && was != now) drops.push([was, f.dataset.header, ""])
+        if (!v) {
+          if (had && now && was != now) fail(`Enter the token again: the saved one is for ${was}.`, f)
+          continue
+        }
+        const bare = pre && v.toLowerCase().startsWith(pre.toLowerCase()) ? v.slice(pre.length).trim() : v
+        if (!/^[!-~]+$/.test(bare) || bare.length > 4000) fail("This isn't a token. Copy it again.", f)
+        if (f.dataset.for && !url) fail("Enter the address the token is for.", document.getElementsByName(f.dataset.for)[0])
+        heads.push([now, f.dataset.header, pre + bare, was != now])
+      }
+      const set = [], put = []
+      try {
+        for (const [h, n, v, fresh] of heads) { await fmc.setHeader(h, n, v); if (fresh) put.push([h, n, ""]) }
+        for (const [key, v, fs] of values) {
+          if (v == (before.get(key) ?? "")) continue
+          try { await fmc.set(key, v) } catch (e) { fail(e.message, fs[0]) }
+          set.push(key)
+        }
+      } catch (e) {
+        for (const key of set) await fmc.set(key, before.get(key) ?? "").catch(() => {})
+        for (const h of put) await fmc.setHeader(...h).catch(() => {})
+        throw e
+      }
+      for (const h of drops) await fmc.setHeader(...h)
+      const text = await load()
+      if (text) return text
+      const ask = heads.length ? ` Go back to the app's page and allow requests to ${heads[0][0]}.` : ""
+      return (form().dataset.saved ?? `Saved. The watch reads it when ${document.title} opens.`) + ask
+    }
+
+    // Runs `work` with the buttons off, then shows the text it returns, or why it failed.
+    const run = async work => {
+      all("button").forEach(b => b.disabled = true)
+      all("[aria-invalid]").forEach(f => f.removeAttribute("aria-invalid"))
+      say("")
+      try { say(await work() ?? "") } catch (e) {
+        say((ready ? "" : "Your phone couldn't read these settings. ") + (WHY[e.message] ?? e.message), true)
+        e.field?.setAttribute("aria-invalid", "true")
+        e.field?.focus()
+      }
+      // Save stays off when something couldn't be read, so that it can't be saved over
+      all("button").forEach(b => b.disabled = !ready && b.type == "submit")
+    }
+
+    // the app's own color: text on it is black or white, whichever contrasts more
+    const paint = color => {
+      const [r, g, b] = color.match(/[0-9a-f]{2}/gi).map(h => ((parseInt(h, 16) / 255 + .055) / 1.055) ** 2.4)
+      const root = document.documentElement.style
+      root.setProperty("--accent", color)
+      root.setProperty("--on-accent", .2126 * r + .7152 * g + .0722 * b > .2 ? "#1c1c1c" : "#fff")
+    }
+
+    const kit = { check, run, load, say, bytes }
+    document.addEventListener("DOMContentLoaded", () => {
+      if (!document.querySelector("form output")) form().querySelector("button:not([type=button])").after(document.createElement("output"))
+      form().insertAdjacentHTML("beforeend", "<p>These settings go to the watch over Bluetooth, where someone nearby could read them."
+        + (secrets().length ? " The token stays on this phone. To remove it, open Headers on the app's page." : "") + "</p>")
+      if (/^#[0-9a-f]{6}$/i.test(form().dataset.accent)) paint(form().dataset.accent)
+      form().noValidate = true
+      form().onsubmit = e => { e.preventDefault(); run(save) }
+      all("form [name]").forEach(f => first[f.name] = f.value)
+      all("[type=checkbox]").forEach(f => f.setAttribute("role", "switch"))
+      all("[type=url], [type=password]").forEach(f => {
+        for (const a of ["autocapitalize", "autocorrect", "autocomplete"]) f.setAttribute(a, "off")
+        f.spellcheck = false
+      })
+      all("[type=range]").forEach(f => {
+        f.labels[0].firstChild.after(document.createElement("b"))
+        f.oninput = () => show(f)
+      })
+      all("section").forEach(s => {
+        const h = s.querySelector("h2"), g = s.querySelector("div")
+        if (h && g?.querySelector("[type=radio]")) { g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", h.textContent) }
+      })
+      run(load)
+    })
+    return kit
+  })()
+</script>
+<!-- /kit -->
+<script>
+  const URL_MAX = 200, REQUEST_URL_MAX = 255, STATES_PATH = "/api/states/", ENTITY_MAX = 64
+  const MAX = 10, PER_KEY = 5, FAVORITES = 5, NAME_MAX = 15, SECTION_MAX = 10
+  // a state over this many bytes is more than FMC Companion passes to the watch (miniapp-rpc, TOO_LARGE)
+  const BODY_MAX = 3751
+  // what the watch turns on and off: homeassistant.turn_on / turn_off call the domain's own turn_on / turn_off, which
+  // these have (a cover, a valve or a group has none, so a tap would do nothing)
+  const DOMAINS = ["light", "switch", "fan", "input_boolean", "automation", "script", "siren", "humidifier", "remote"]
+  const ICONS = [["0", "From the name"], ["1", "Bulb"], ["2", "Ceiling light"], ["3", "Fan"]]
+
+  let picks = [], found = new Map()
+
+  // Home Assistant's rule (VALID_ENTITY_ID in homeassistant/core.py), as the watch checks it
+  const part = p => /^[a-z0-9_]+$/.test(p) && !p.startsWith("_") && !p.endsWith("_")
+  const validEntity = e => {
+    const [domain, object, more] = e.split(".")
+    return e.length <= ENTITY_MAX && more === undefined && object !== undefined && part(domain) && part(object) && !e.includes("__")
+  }
+  // the longest start of `s` that fits in `max` UTF-8 bytes
+  const cut = (s, max) => { let out = ""; for (const c of s) { if (settings.bytes(out + c) > max) break; out += c } return out }
+  const base = () => { try { return document.getElementsByName("ha.url")[0].value.trim().replace(/\/+$/, "") } catch { return "" } }
+
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
+  const field = (text, input) => el("label", {}, text + " ", input)
+
+  // one card per pick; the inputs carry no name, so the kit doesn't store them: check["ha.p1"] does
+  const render = () => {
+    picks.forEach((p, i) => {
+      p.card = el("section", {},
+        el("h2", { textContent: p.entity }),
+        el("div", {},
+          field("Name on the watch", p.nameIn = el("input", { value: p.name, oninput: () => p.name = p.nameIn.value })),
+          field("Section", p.sectionIn = el("input", { value: p.section, placeholder: "None", oninput: () => p.section = p.sectionIn.value })),
+          ...(p.entity.startsWith("light.") ? [field("Kind", el("select", { onchange: e => p.kind = e.target.value },
+            el("option", { value: "t", textContent: "On and off", selected: p.kind == "t" }),
+            el("option", { value: "d", textContent: "Dims, with a slider", selected: p.kind == "d" })))] : []),
+          field("Icon", el("select", { onchange: e => p.icon = e.target.value },
+            ...ICONS.map(([v, t]) => el("option", { value: v, textContent: t, selected: p.icon == v })))),
+          field("Favorite", favorite(p)),
+          field("Place", el("select", { onchange: e => move(i, e.target.value) },
+            ...picks.map((_, k) => el("option", { value: k, textContent: `${k + 1} of ${picks.length}`, selected: k == i })),
+            el("option", { value: "remove", textContent: "Remove from the watch" }))),
+        ),
+        ...(p.big ? [el("p", { textContent: "Its state is too long for FMC Companion to pass on, so the watch shows what your last tap asked for." })] : []),
+      )
+    })
+    document.getElementById("picks").replaceChildren(...picks.map(p => p.card))
+  }
+
+  const favorite = p => {
+    const f = el("input", { type: "checkbox", checked: p.fav, onchange: () => p.fav = f.checked })
+    f.setAttribute("role", "switch")
+    return f
+  }
+
+  const move = (i, to) => {
+    const [p] = picks.splice(i, 1)
+    if (to != "remove") picks.splice(+to, 0, p)
+    render()
+  }
+
+  const pickOf = (id, s) => ({
+    entity: id,
+    name: cut(s?.attributes?.friendly_name || id.split(".")[1], NAME_MAX),
+    section: "",
+    kind: id.startsWith("light.") && (s?.attributes?.supported_color_modes ?? []).some(m => m != "onoff") ? "d" : "t",
+    icon: id.startsWith("light.") ? "1" : id.startsWith("fan.") ? "3" : "0",
+    fav: false,
+    big: !!s && settings.bytes(JSON.stringify(s)) > BODY_MAX,
+  })
+
+  const fits = id => !base() || settings.bytes(base() + STATES_PATH + id) <= REQUEST_URL_MAX
+
+  const adding = id => {
+    if (!validEntity(id)) throw new Error(`“${id}” isn't an entity id. It looks like light.kitchen: small letters, digits and _.`)
+    if (!DOMAINS.includes(id.split(".")[0])) throw new Error(`The watch turns on and off only these: ${DOMAINS.join(", ")}.`)
+    if (!fits(id)) throw new Error(`“${id}” is too long for the watch together with the address.`)
+    if (picks.some(p => p.entity == id)) throw new Error(`${id} is on the watch already.`)
+    if (picks.length >= MAX) throw new Error(`The watch takes up to ${MAX} controls.`)
+    picks.push(pickOf(id, found.get(id)))
+    render()
+    return `Added ${id}. Save to send it to the watch.`
+  }
+
+  entity.onchange = () => entity.value && settings.run(async () => { const id = entity.value; entity.value = ""; return adding(id) })
+  add.onclick = () => settings.run(async () => {
+    const id = typed.value.trim().toLowerCase()
+    if (!id) throw new Error("Type an entity id, such as light.kitchen, or pick one from the list.")
+    const said = adding(id)
+    typed.value = ""
+    return said
+  })
+
+  load.onclick = () => settings.run(async () => {
+    const saved = await fmc.get("ha.url")
+    if (!saved) throw new Error("Save the address and the token first.")
+    settings.say("Asking Home Assistant...")
+    const r = await fmc.request("GET", saved.replace(/\/+$/, "") + "/api/states")
+    if (r.status == 401 || r.status == 403) throw new Error("Home Assistant refused the token. Paste it again and Save.")
+    if (r.status != 200) throw new Error(`Home Assistant answered ${r.status}.`)
+    let states
+    try { states = JSON.parse(r.body) } catch { throw new Error("That address answered, but not as Home Assistant does.") }
+    found = new Map(states.filter(s => DOMAINS.includes(s.entity_id?.split(".")[0]) && validEntity(s.entity_id)).map(s => [s.entity_id, s]))
+    const label = s => s.attributes?.friendly_name || s.entity_id
+    entity.replaceChildren(el("option", { value: "", textContent: found.size ? "Choose one to add" : "Nothing that turns on and off" }),
+      ...DOMAINS.map(d => [d, [...found.values()].filter(s => s.entity_id.startsWith(d + "."))]).filter(([, list]) => list.length)
+        .map(([d, list]) => el("optgroup", { label: d },
+          ...list.sort((a, b) => label(a).localeCompare(label(b))).map(s => el("option", { value: s.entity_id, textContent: `${label(s)} (${s.entity_id})` })))))
+    return found.size ? `Found ${found.size} entities that turn on and off.` : "Home Assistant has no entity this watch app can turn on and off."
+  })
+
+  // the stored picks: what the watch reads back (parse_pick); a line it would leave out is left out here too
+  settings.loaded = async () => {
+    const lines = ["ha.p1", "ha.p2"].flatMap(k => document.getElementsByName(k)[0].value.split("\n").slice(0, PER_KEY)).filter(Boolean)
+    picks = lines.map(l => {
+      const [entity, kind, fav, icon, section, ...name] = l.split("|")
+      return { ...pickOf(entity, found.get(entity)), kind: kind == "d" && entity.startsWith("light.") ? "d" : "t", fav: fav == "1", icon: icon ?? "0", section: section ?? "", name: name.join("|") }
+    }).filter(p => validEntity(p.entity) && p.name)
+    render()
+  }
+
+  const wrong = (input, text) => {
+    input.setAttribute("aria-invalid", "true")
+    input.focus()
+    throw new Error(text)
+  }
+  const tooLong = (input, what, max) => wrong(input, `${what} is too long for the watch: at most ${max} English letters or ${max >> 1} Cyrillic ones.`)
+
+  settings.check["ha.url"] = v => {
+    if (!v) return v
+    if (new URL(v).search) throw new Error("Take the part after ? out of the address.")
+    v = v.replace(/\/+$/, "")
+    if (settings.bytes(v) > URL_MAX) throw new Error(`The address is too long for the watch: at most ${URL_MAX} characters.`)
+    const long = picks.find(p => settings.bytes(v + STATES_PATH + p.entity) > REQUEST_URL_MAX)
+    if (long) throw new Error(`The address and ${long.entity} together are too long for the watch. Remove that control or use a shorter address.`)
+    return v
+  }
+
+  // every pick is checked here, then each key gets its five lines
+  const lines = () => picks.map(p => {
+    p.name = p.name.trim().replace(/\s+/g, " ")
+    p.section = p.section.trim().replace(/\s+/g, " ")
+    if (!p.name) wrong(p.nameIn, `Give ${p.entity} a name for the watch.`)
+    if (settings.bytes(p.name) > NAME_MAX) tooLong(p.nameIn, `The name of ${p.entity}`, NAME_MAX)
+    if (p.section.includes("|")) wrong(p.sectionIn, "A section can't have | in it.")
+    if (settings.bytes(p.section) > SECTION_MAX) tooLong(p.sectionIn, `The section of ${p.entity}`, SECTION_MAX)
+    return [p.entity, p.kind, p.fav ? 1 : 0, p.icon, p.section, p.name].join("|")
+  })
+  settings.check["ha.p1"] = () => {
+    const favorites = picks.filter(p => p.fav).length
+    if (favorites > FAVORITES) throw new Error(`Up to ${FAVORITES} favorites. You have ${favorites}.`)
+    return lines().slice(0, PER_KEY).join("\n")
+  }
+  settings.check["ha.p2"] = () => lines().slice(PER_KEY).join("\n")
+</script>
