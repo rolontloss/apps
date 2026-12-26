@@ -13,6 +13,17 @@ This README doesn't list them: a new app needs no change here. Good starting poi
 [`vibration-lab`](apps/vibration-lab) (the canvas template), [`ui-gallery`](apps/ui-gallery) (the stock
 widgets) and [`sky-hop`](apps/sky-hop) (a game).
 
+| [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
+| [`ringtone`](apps/ringtone) | Your own call ringtone on the Watch 3 Pro, cut from a video or a sound on the iPhone (needs FMC Companion) |
+| [`coffee-ratio`](apps/coffee-ratio) | Grams of coffee and the brew ratio on the crown give the water to pour, in grams and fluid ounces |
+| [`lights-out`](apps/lights-out) | Every tap flips a light and its four neighbors: turn all 25 off, with a move count and the game kept |
+| [`drilldown`](apps/drilldown) | Brick breaker in rings: the crown moves a paddle round the rim of five sunburst charts, three balls, best score kept |
+| [`code-breaker`](apps/code-breaker) | Find a hidden code of four digits, 1 to 6, in eight tries: tap a digit to pick it, turn it with the crown |
+| [`double-up`](apps/double-up) | Slide and join matching tiles to keep doubling: tap toward a side, turn the crown back to undo, the game and best score kept |
+| [`kitchen-converter`](apps/kitchen-converter) | Cups, spoons, ounces, pounds and oven heat to metric and back, with the crown and two buttons |
+| [`sale-price`](apps/sale-price) | What you pay after the discount and the sales tax, to the cent; the tax rate is kept |
+| [`better-buy`](apps/better-buy) | Two packages, their prices and sizes: which one costs less for what you get, and by how many percent |
+| [`tip-and-split`](apps/tip-and-split) | The tip and what each person owes, shares rounded up to the cent; tip and party size are kept |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
