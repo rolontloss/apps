@@ -750,6 +750,7 @@ version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
  "companion-rpc",
+ "time-of-day",
  "wp2-core",
 ]
 
