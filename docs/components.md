@@ -75,6 +75,8 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | `button_row(b, list, name)` | a lower card, its name centred | Back, Cancel or More, as the last row |
 | `fact(b, list, name, value)` | two lines, no card | something to read |
 | `note(b, list, text)` | grey text over several lines | an explanation, up to 128 bytes |
+| `paragraph(b, list, text)` | white text over several lines, on black | text to read: an answer, a message's body. Up to 128 bytes each |
+| `message(b, list, glyph, text)` | `empty`'s circle and text, for a list | an error or empty state with rows under it (Try again, Back) |
 
 A long name ends in dots. An icon is a 44×44 `bitmaps/name.png` on the card's color; at most 8 images, button glyphs
 included, exist at once.
