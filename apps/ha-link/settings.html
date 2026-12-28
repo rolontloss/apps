@@ -448,6 +448,10 @@
   // list (id, name, color modes, fan step, the size of the entity's answer): a home's whole /api/states passes the
   // 256 KB FMC Companion gives a settings page (417 KB in one real home of 854 entities, 60 KB as this list). The
   // size counts the attributes as text, plus the state, the id and 260 bytes for the rest of the answer.
+  // Home Assistant renders templates for an administrator's token only. Any other token reads /api/states, cut on the
+  // phone to the fields below (`#keep=`, FMC Companion with phone-only values); its sizes are then read one device at
+  // a time when it is saved.
+  const KEEP = "#keep=entity_id,attributes.friendly_name,attributes.supported_color_modes,attributes.percentage_step"
   const PICKER = `{%- set ns = namespace(rows=[]) -%}
 {%- for s in states if s.domain in ${JSON.stringify(Object.keys(GROUPS))} -%}
 {%- set ns.rows = ns.rows + [{'i': s.entity_id, 'n': s.attributes.friendly_name | default(s.entity_id),
@@ -463,17 +467,50 @@
       throw new Error(e.message == "denied" ? "Allow requests to your Home Assistant on the app's page."
         : "Home Assistant's list of devices didn't arrive. Check the address and try again.")
     })
-    if (answer.status === 401) throw new Error("Home Assistant refused the token. Make a new one and save it.")
-    if (answer.status !== 200) throw new Error("The list of devices came back with HTTP " + answer.status + ".")
-    let all
-    try { all = JSON.parse(answer.body) } catch { throw new Error("That address didn't answer like Home Assistant.") }
-    if (!Array.isArray(all)) throw new Error("That address didn't answer like Home Assistant.")
-    states = all.filter(row => ID.test(row.i) && GROUPS[domainOf(row.i)]).map(row => ({
+    let rows
+    if (answer.status === 401) rows = await fetchStatesCut(base)
+    else {
+      if (answer.status !== 200) throw new Error("The list of devices came back with HTTP " + answer.status + ".")
+      let all
+      try { all = JSON.parse(answer.body) } catch { throw new Error("That address didn't answer like Home Assistant.") }
+      if (!Array.isArray(all)) throw new Error("That address didn't answer like Home Assistant.")
+      rows = all
+    }
+    states = rows.filter(row => ID.test(row.i) && GROUPS[domainOf(row.i)]).map(row => ({
       id: row.i, domain: domainOf(row.i), name: row.n || row.i, size: row.z,
       attributes: { supported_color_modes: row.m, percentage_step: row.p } }))
     if (!states.length) throw new Error("Home Assistant has no lights, switches, scenes or sensors for the watch.")
     states.sort((first, second) => first.name.localeCompare(second.name))
     return states
+  }
+
+  // The list for a token that isn't an administrator's: the same rows, without sizes (z null).
+  const fetchStatesCut = async base => {
+    const refused = () => new Error("Home Assistant refused the token. Make a new one and save it.")
+    if (!("phoneOnly" in fmc)) throw new Error("This token isn't a Home Assistant administrator's. Install FMC Nightly "
+      + "on this phone to use it, or save a token made by an administrator.")
+    const answer = await fmc.request("GET", base + "/api/states" + KEEP).catch(e => {
+      throw new Error(e.message == "denied" ? "Allow requests to your Home Assistant on the app's page."
+        : "Home Assistant's list of devices didn't arrive. Check the address and try again.")
+    })
+    if (answer.status === 401) throw refused()
+    if (answer.status !== 200) throw new Error("The list of devices came back with HTTP " + answer.status + ".")
+    let all
+    try { all = JSON.parse(answer.body) } catch { throw new Error("That address didn't answer like Home Assistant.") }
+    if (!Array.isArray(all)) throw new Error("That address didn't answer like Home Assistant.")
+    return all.map(s => ({ i: s.entity_id, n: s["attributes.friendly_name"], m: s["attributes.supported_color_modes"] ?? [],
+      p: s["attributes.percentage_step"] ?? 0, z: null }))
+  }
+
+  // A device's answer as the watch will read it, for one listed without its size.
+  const sizeOf = async s => {
+    if (s.size != null) return s.size
+    const base = addressField().value.replace(/\/*$/, "")
+    const answer = await fmc.request("GET", base + "/api/states/" + s.id).catch(() => {
+      throw new Error("Home Assistant didn't answer about that device. Try again.")
+    })
+    if (answer.status !== 200) throw new Error("Home Assistant answered about that device with HTTP " + answer.status + ".")
+    return s.size = new TextEncoder().encode(answer.body).length
   }
 
   // The kinds an entity can be on the watch: a light with brightness is a dimmer first.
@@ -553,7 +590,11 @@
   device.onsubmit = e => {
     e.preventDefault()
     settings.run(async () => {
-      const p = read(), before = current?.pick, r = current ?? addRow(p)
+      const p = read(), chosen = states?.find(s => s.id == p.id && p.id)
+      if (chosen && await sizeOf(chosen) > ANSWER) {
+        throw Object.assign(new Error("That device says too much for the watch. Choose another."), { field: entity })
+      }
+      const before = current?.pick, r = current ?? addRow(p)
       r.pick = p
       try { await store() } catch (e) {
         if (current) r.pick = before; else r.remove()
