@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Build both ways with the same SDK. Run from the repository root."""
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def make(target, app, error=None, env=None):
+    result = subprocess.run(["make", target, f"APP={app}"], stderr=subprocess.PIPE, text=True, env=env)
+    if error:
+        if not result.returncode or error not in result.stderr:
+            sys.exit(f"{app}: expected {error!r}\n{result.stderr}")
+    elif result.returncode:
+        raise SystemExit(result.stderr)
+
+
+for app in ("accent", "before-i-go", "did-i-already", "wallet"):
+    plain = Path(f"target/{app}.wp2app")
+    bundle = Path(f"target/sideload/{app}-sideload.wp2app")
+    html = Path(f"apps/{app}/settings.html").read_bytes()
+    make("sideload", app)
+    watch = plain.read_bytes()
+    assert bundle.read_bytes() == watch + html + len(html).to_bytes(4, "little") + b"FMC1", app
+    bundle.unlink()
+    make("build", app)
+    assert plain.read_bytes() == watch and not bundle.exists(), app
+
+for app in ("fall-alert", "claude-usage", "home-assistant"):
+    make("sideload", app, "need the store page")
+    assert not Path(f"target/sideload/{app}-sideload.wp2app").exists(), app
+
+make("sideload", "notes", "apps/notes/settings.html is missing")
+
+# A failure before packing must invalidate the old bundle.
+stale = Path("target/sideload/agenda-sideload.wp2app")
+stale.write_bytes(b"old bundle")
+make("sideload", "agenda", "only native apps can bundle settings")
+assert not stale.exists()
+
+
+# Fail the store icon after pack and info, without touching any app sources.
+with tempfile.TemporaryDirectory() as tmp:
+    resvg = Path(tmp) / "resvg"
+    resvg.write_text(f"""#!/bin/sh
+if [ "$2" = 288 ]; then echo "store icon failed" >&2; exit 1; fi
+exec {shlex.quote(shutil.which("resvg"))} "$@"
+""")
+    resvg.chmod(0o755)
+    plain = Path("target/before-i-go.wp2app")
+    watch = plain.read_bytes()
+    make("sideload", "before-i-go", "store icon failed", dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]))
+    assert plain.read_bytes() == watch
+    assert not Path("target/sideload/before-i-go-sideload.wp2app").exists()

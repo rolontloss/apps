@@ -26,6 +26,9 @@ make sim APP=my-app         # run it in a window on your computer (canvas apps, 
 make build APP=my-app       # target/my-app.wp2app
 ```
 
+For a native app with a settings page, `make sideload APP=my-app` also builds a
+[bundle for FMC Companion](docs/companion.md#sideload-a-settings-page).
+
 The first `make` fetches cmf-watch-sdk at the commit the Makefile pins into `.sdk/wp2-apps`: the SDK crates, the
 simulator and the packaging tools all come from there, so everyone builds the same bytes.
 

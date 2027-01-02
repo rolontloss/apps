@@ -14,6 +14,7 @@ Written by an agent? It follows .claude/skills/pr-description/SKILL.md.
 <!--
 Required for a new app and for any change on screen. Drag the images in here.
 New app: every main screen, and at least one in store.toml too, or CI fails. Change: before and after.
+Settings page: as iOS and Android show it, light and dark (`make settings APP=<name>`).
 From the emulator, the simulator or a photo of the watch, not a mockup.
 Nothing changed on screen? Write "No visible change".
 -->
@@ -29,4 +30,5 @@ Nothing changed on screen? Write "No visible change".
 ---
 
 - [ ] I ran this version myself and read the whole diff
+- [ ] New app: no app in the store does this already, or I say above why this one is separate
 - [ ] New app: its screenshots are in `shots/` and listed in `store.toml`

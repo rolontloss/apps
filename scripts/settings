@@ -8,6 +8,7 @@ kit of templates/settings.html copied into it: a page can load nothing, so it ha
   scripts/settings dev [NAME]     the same, and again after every change to a page or the kit (needs Node)
   scripts/settings check [BASE]   fail when a page's kit isn't the template's, or a page new since BASE has none or
                                   has styles of its own
+  scripts/settings sideload FILE  check for fields and calls that need the store settings bridge
   scripts/settings kit            build the kit from settings-ui/ (needs Node), write it into all pages and test it
   scripts/settings test           try every component in a headless Chrome (CHROME: its path)
 """
@@ -81,6 +82,16 @@ def check(base):
         errors.append("figos/homeassistant/settings.html: not the same as apps/home-assistant/settings.html: copy the one you changed")
     if errors:
         raise SystemExit("error: " + "\n".join(errors))
+
+
+def sideload(page):
+    # The shared kit implements every field. Check only the fields and calls the page itself uses.
+    # The SDK validates the original bytes when packing.
+    source = KIT.sub("", page.read_text(encoding="utf-8", errors="replace"))
+    if (re.search(r"<(?:fmc-field|input)\b[^>]*\s(?:data-)?header\s*=", source, re.I)
+            or re.search(r"\bfmc\s*\.\s*(headers|setHeader|request|login|logout)\s*\(", source)):
+        raise SystemExit(f"{page}: headers, requests and sign-in need the store page. "
+                         "Bundled settings support only get, set and haptic.")
 
 
 def test():
@@ -166,6 +177,8 @@ if __name__ == "__main__":
             subprocess.run(["npm", "run", "--silent", "build"], cwd=UI, check=True)
             write_kit()
             test()
+        case ["sideload", page]:
+            sideload(Path(page))
         case ["test"]:
             test()
         case ["dev", *name] if len(name) < 2:

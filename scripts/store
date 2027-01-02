@@ -5,8 +5,8 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
 
   scripts/store changed BASE      apps to build-check for a change since BASE: the ones it touches, all of them
                                   when it touches the SDK pin or the build tooling
-  scripts/store bumps BASE        fail unless every app touched since BASE raised its version (a new app: any version, but at least
-                                  one screenshot)
+  scripts/store bumps BASE        fail unless every app touched since BASE raised its version (a new app: any
+                                  version, but at least one screenshot)
   scripts/store native BASE       fail when an app that is new since BASE draws its own interface instead of using the
                                   components of docs/components.md and its store.toml has no `custom_ui`
   scripts/store owns BASE LOGIN    fail unless LOGIN added every app removed since BASE (GH_TOKEN)
@@ -21,6 +21,7 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
                                   the package's widget icons (40x40, index = file name order). A figOS app:
                                   <id>.c -> target/figos/<id>.wasm with figOS's tools/wasm at FIGOS_REV
                                   (.sdk/figos) and wasi-sdk, packed as kind wasm
+  scripts/store sideload NAME...  build, also packing settings.html in target/sideload/<name>-sideload.wp2app
   scripts/store publish NAME...   send target/<name>.wp2app, -icon.png + the listing to the store
                                   (STORE_URL, STORE_PUBLISH_TOKEN; --dry-run: the store
                                   validates and answers what would change, saves nothing)
@@ -32,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -240,14 +242,18 @@ def figos_id(source):
     return ids[0]
 
 
+def check_name(name):
+    if not re.fullmatch(r"[a-z0-9_-]{1,23}", name):
+        raise ValueError(f"{name}: an app name is 1-23 lowercase letters, digits, - and _")
+
+
 def listing(name):
     """The store.toml of `name`, checked; raises ValueError."""
     if (APPS / name).is_dir() and (FIGOS / name).is_dir():
         raise ValueError(f"{name}: apps/{name} and figos/{name} both exist; the store's key is the name, "
                          "so a figOS app can't share a native app's name")
     folder = ROOT / where(name)
-    if not re.fullmatch(r"[a-z0-9_-]{1,23}", name):
-        raise ValueError(f"{name}: an app name is 1-23 lowercase letters, digits, - and _")
+    check_name(name)
     if not (folder / "store.toml").is_file():
         raise ValueError(f"{name}: {where(name)}/store.toml is missing")
     if is_figos(name):
@@ -291,11 +297,11 @@ def listing(name):
     return meta, description, shots
 
 
-def wp2apps(*args, module=None):
+def wp2apps(*args, module=None, stdout=None):
     """The pinned wp2-apps CLI (or one of its modules), from the SDK checkout's own locked environment."""
     run = ["uv", "run", "--quiet", "--locked", "--project", SDK]
-    subprocess.run(run + (["python", "-m", module] if module else ["wp2apps"]) + [str(a) for a in args],
-                   cwd=ROOT, check=True)
+    run += ["python", "-m", module] if module else ["wp2apps"]
+    return subprocess.run(run + [str(a) for a in args], cwd=ROOT, check=True, stdout=stdout)
 
 
 def wasm_imports(wasm):
@@ -371,13 +377,37 @@ def build_figos(name, meta):
         subprocess.run(["resvg", "-w", "288", "-h", "288", svg, TARGET / f"{name}-icon.png"], check=True)
 
 
-def build(name):
+def sideload(name):
+    check_name(name)
+    # A failed retry must not leave a stale bundle or overwrite a working watch package.
+    output = TARGET / "sideload" / f"{name}-sideload.wp2app"
+    output.unlink(missing_ok=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        build(name, staging=Path(tmp))
+        (Path(tmp) / f"{name}.wp2app").replace(TARGET / f"{name}.wp2app")
+        (Path(tmp) / output.name).replace(output)
+
+
+def build(name, *, staging=None):
     """What wp2-apps scripts/build-app does, for apps/<name>; figos/<id> in build_figos."""
     meta = listing(name)[0]
     if not (SDK / "pyproject.toml").is_file():
         raise ValueError("the SDK checkout is missing: run `make sdk`")
     if is_figos(name):
+        if staging:
+            raise ValueError(f"{name}: only native apps can bundle settings")
         return build_figos(name, meta)
+    bundle = []
+    if staging:
+        settings = APPS / name / "settings.html"
+        if not settings.is_file():
+            raise ValueError(f"apps/{name}/settings.html is missing")
+        subprocess.run([ROOT / "scripts/settings", "sideload", settings], check=True)
+        if b"--bundle-output" not in wp2apps("pack", "--help", stdout=subprocess.PIPE).stdout:
+            raise ValueError("this SDK cannot bundle settings. Use make build for the plain package "
+                             "or set WP2_APPS_REV to a revision with wp2apps pack --bundle-output")
+        bundle = ["--settings", settings, "--bundle-output", staging / f"{name}-sideload.wp2app"]
     env = dict(os.environ)
     svg = APPS / name / "icon.svg"
     if svg.exists():
@@ -401,7 +431,8 @@ def build(name):
     elf = TARGET / "thumbv7em-none-eabi/release" / name
     subprocess.run(["llvm-objcopy", "-O", "binary", "--set-section-flags", ".data=alloc,load,contents",
                     elf, TARGET / f"{name}.bin"], check=True)
-    (TARGET / f"{name}.wp2app").unlink(missing_ok=True)
+    package = (staging or TARGET) / f"{name}.wp2app"
+    package.unlink(missing_ok=True)
     pack_icons = []
     if widget_svgs := sorted((APPS / name / "widget-icons").glob("*.svg")):
         out = TARGET / "widget-icons" / name
@@ -411,8 +442,8 @@ def build(name):
             subprocess.run(["resvg", "-w", "40", "-h", "40", one, out / f"{one.stem}.png"], check=True)
         pack_icons = ["--widget-icons", out]
     wp2apps("pack", TARGET / f"{name}.bin", "--elf", elf, "--name", name, "--version", build_number(meta["version"]),
-            "--output", TARGET / f"{name}.wp2app", *pack_icons)
-    wp2apps("info", TARGET / f"{name}.wp2app")
+            "--output", package, *pack_icons, *bundle)
+    wp2apps("info", package)
     if svg.exists():  # the store's icon; an icon.svg may pull in images by relative path
         subprocess.run(["resvg", "-w", "288", "-h", "288", svg, TARGET / f"{name}-icon.png"], check=True)
 
@@ -445,7 +476,8 @@ def publish(name, dry_run):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("changed", "bumps", "native", "owns", "released", "prune", "check", "build", "publish"):
+    commands = ("changed", "bumps", "native", "owns", "released", "prune", "check", "build", "sideload", "publish")
+    if not argv or argv[0] not in commands:
         raise SystemExit(__doc__)
     command, rest = argv[0], argv[1:]
     try:
@@ -467,9 +499,10 @@ def main(argv):
             for name in rest or apps():
                 listing(name)
                 print(f"{name}: ok")
-        elif command == "build":
+        elif command in ("build", "sideload"):
+            run = sideload if command == "sideload" else build
             for name in rest:
-                build(name)
+                run(name)
         else:
             dry_run = "--dry-run" in rest
             for name in (a for a in rest if a != "--dry-run"):
