@@ -23,9 +23,10 @@ whether the simulator models it.
 On a branch, set `WP2_APPS_REV` in the Makefile to the new full commit hash, then:
 
 ```bash
-make sdk && make test && make build && make check
+make sdk && make build && make test && make check && make test-sideload
 ```
 
+Build first so apps with bitmap assets have `src/bitmaps.gen.rs` for host tests.
 Every app must build and pass. A break in an app is fixed in this PR only if it's mechanical (a renamed call);
 otherwise stop and tell the owner. Apps do not raise their `version` for an SDK bump: the store publishes only
 version changes, so a rebuild alone ships nothing.
@@ -38,5 +39,6 @@ of work changes. Write capabilities, the loader date they need, and pointers int
 
 ## 4. PR
 
-The SDK bump is a PR of its own (no app changes in it). Body: the commit range, what's new in one line each, and
+The SDK bump is a PR of its own (no app changes in it), unless a maintainer updates the apps for a changed API: then
+both go in one PR. Body: the commit range, what's new in one line each, and
 "all apps build and pass on <new hash>".

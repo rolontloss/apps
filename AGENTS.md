@@ -56,6 +56,10 @@ y = 4, about 72 px wide, over every app: keep titles clear of the top ~30 px (`a
 
 ## Settings pages
 
+For native pages using only `fmc.get`, `fmc.set` and `fmc.haptic`, run `make sideload APP=<name>` and open
+`target/sideload/<name>-sideload.wp2app` in a compatible Companion. Keep the plain package for the watch.
+See [Sideload a settings page](docs/companion.md#sideload-a-settings-page).
+
 What can't be typed on the watch goes on a page on the phone, `apps/<name>/settings.html` or `figos/<id>/settings.html`.
 Start it with `make settings APP=<name>` and build it from the kit's web components; `docs/settings.md` has the
 attributes and what each one stores. The same markup looks like iOS on an iPhone and like Material 3 on Android; the kit
@@ -144,6 +148,12 @@ A face the same way: long press → "Watch face" (the row then says "Is the watc
 face back). Details: `app-guide.md`, "Widget", "Page" and "Watch face". A "full-screen widget" means a page. A
 package with `FACE` installs on any loader; an older one just doesn't offer "Watch face".
 
+## Exercise and weather
+
+On Watch Pro 2 with the 2026-12-31 loader, the `Api::exercise_*` methods
+access workouts and `Api::weather()` reads the stock forecast. Handle missing data and older loaders.
+Test these calls in the emulator. See SDK `docs/abi-1.4.md`, “Exercise” and “Weather”.
+
 ## Memory and direct display
 
 The pinned SDK includes `cmf_wp2_app::memory::Memory::open(api)` and `api.display()`.
@@ -187,6 +197,7 @@ Step-by-step recipes in `.claude/skills/` (plain Markdown, any agent can follow 
 
 - `watch-app`: a new app or a change to one, from choosing its surfaces to the PR.
 - `sdk-update`: move `WP2_APPS_REV` to a newer cmf-watch-sdk and teach this file what it brought.
+- `pr-description`: the title and description of a PR or an issue. Read it every time before `gh pr create`.
 
 ## Hard rules
 
@@ -195,9 +206,14 @@ Step-by-step recipes in `.claude/skills/` (plain Markdown, any agent can follow 
 2. No prebuilt `.wp2app`, `.bin`, ELF or firmware in commits; no personal data (MAC, serial, pairing secret, keys,
    GPS tracks, notification text). Placeholder MAC: `AA:BB:CC:DD:EE:FF`.
 3. Nothing from cmf-watch-utils (AGPL-3.0) is copied here; this repository is MIT.
-4. One app per PR. Every change to an app raises `version` in its `store.toml`, or CI fails (a change to
-   `settings.html` alone doesn't). An SDK bump is a PR of its own.
+4. One app per PR, except the same small change in several of the author's own apps, or a maintainer's change to many
+   apps at once (an API changed). Any maintainer may change any app without asking its author; they tag the author.
+   Every change to an app raises `version` in its `store.toml`, or CI fails (a change to `settings.html` alone
+   doesn't). An SDK bump is a PR of its own, unless a maintainer's change to many apps needs it.
 5. The app stays inside the `Api` table: nothing keeps the motor, the screen or a sensor on after it exits.
+6. A PR's description follows `.claude/skills/pr-description/SKILL.md`: the template filled in (`gh pr create --body`
+   doesn't add it), under 150 words outside the checklist, screenshots for an app. Never tick a box for something the
+   person hasn't done; ask them.
 
 ## Apps that talk to a phone
 
@@ -259,6 +275,7 @@ again when the spec changes). `make test` runs it. Worked examples: `apps/calend
 | `weather`                                        | `0x30`         | `weather`             | both     | now, the next hours (up to 24: temperature, code, precipitation chance, night) and up to 7 days. Hours need a companion of 2026-11-20 or later: an older one answers `BAD_REQUEST` (Android) or without the hourly record (iOS), so ask again with `hours` 0 and show no hours |
 | `http.get`                                       | `0x40`         | `http:<host>`         | both     | status, length, body (≤ 2048 B) of an `https://` GET                                                                                                                                                                                                                           |
 | `http.request`                                   | `0x41`         | `http:<host>`         | both     | any method with a body (multi-part), the same reply                                                                                                                                                                                                                            |
+| `http.saved`                                     | `0x43`         | `saved:<host>`        | both     | a request the app's settings page saved on the phone (`fmc.saveRequests`), by name with up to 9 values: the address, ids and keys never reach the watch. The same reply. `NOT_FOUND`: not saved on this phone. An older companion answers `BAD_REQUEST`                        |
 | `audio.transcribe`                               | `0x42`         | `transcription`       | both     | stream 8 kHz mono IMA ADPCM and poll for UTF-8 text                                                                                                                                                                                                                            |
 | `notifications`                                  | `0x50`         | `notifications`       | Android  | the notifications shown now (≤ 10)                                                                                                                                                                                                                                             |
 | `notify`                                         | `0x51`         | `notify`              | both     | posts a notification on the phone (1 per 10 s), optionally "find my phone"                                                                                                                                                                                                     |
@@ -330,5 +347,5 @@ exact header length (a store, an installer) refuses one with a trailer until it 
 
 6. Before creating a pull request:
    - Ensure that the code is clean, well-organized, and follows the project's coding conventions. This includes proper indentation, naming conventions, and file organization.
-   - Ensure that the pull request description clearly explains the purpose of the changes, the problem being solved, and any relevant context or background information. Include screenshots or GIFs if applicable to demonstrate the changes visually.
+   - Write the description as the skill `pr-description` says (hard rule 6), with screenshots. If the app is close to one in the store, say why it's separate.
    - Ensure that all relevant tests have been added or updated to cover the new functionality or bug fixes introduced in the pull request.
