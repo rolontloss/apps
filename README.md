@@ -1,3 +1,5 @@
+> **This `nightly` branch is a personal integration branch of the rolontloss fork, rebuilt every night from fmctools main plus open work. It is not an FMC release: use fmctools main.**
+
 # CMF Watch Pro 2 apps
 
 Community apps for the CMF Watch Pro 2, as listed in the [FMC store](https://fmc.freethinkel.dev/apps). Each app is a
